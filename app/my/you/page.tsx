@@ -10,10 +10,10 @@ import { requireWorkspace } from "@/lib/my-trusthub/page-data";
 
 export default async function YouPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const { adapter, user } = await requireWorkspace();
+  const emailOn = isMyTrustHubFeatureEnabled("MY_TRUSTHUB_EMAIL_ENABLED");
   await adapter.ensureOwnProfile();
-  const preferences = await adapter.getNotificationPreferences();
-  const saved = await adapter.listSavedEntities();
-  const watches = (await Promise.all(saved.filter((row) => !row.removed_at).map(async (row) => ({ saved: row, watch: await adapter.getWatch(row.saved_entity_id) })))).filter((row) => row.watch);
+  const preferences = emailOn ? await adapter.getNotificationPreferences() : null;
+  const watches = emailOn ? (await Promise.all((await adapter.listSavedEntities()).filter((row) => !row.removed_at).map(async (row) => ({ saved: row, watch: await adapter.getWatch(row.saved_entity_id) })))).filter((row) => row.watch) : [];
   const email = user.email ?? "Email unavailable";
   const query = await searchParams;
   const exportOn = isMyTrustHubFeatureEnabled("MY_TRUSTHUB_EXPORT_ENABLED");
@@ -83,7 +83,7 @@ export default async function YouPage({ searchParams }: { searchParams: Promise<
         <article className="myth-panel myth-span-three">
           <div className="myth-panel-heading"><h2><ShieldCheck aria-hidden="true" />Separate from Business Manager</h2></div>
           <p>My TrustHub is your consumer workspace. Business Manager is a separate business-authorized product with separate memberships and management grants.</p>
-          <p className="myth-muted">Notification controls affect email delivery only; Watches and in-app Alerts remain separate.{internalCanary ? " Public signup is closed while this product is in its internal canary posture." : ""}</p>
+          <p className="myth-muted">{emailOn ? "Notification controls affect email delivery only; Watches and in-app Alerts remain separate." : null}{internalCanary ? " Public signup is closed while this product is in its internal canary posture." : ""}</p>
         </article>
       </section>
     </MyTrustHubShell>
