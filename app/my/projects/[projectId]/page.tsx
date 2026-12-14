@@ -13,6 +13,7 @@ import {
   MyTrustHubShell,
   PageHeading,
 } from "@/components/my-trusthub/my-shell";
+import { isMyTrustHubCanaryOnly } from "@/lib/my-trusthub/canary-access";
 import { requireWorkspace } from "@/lib/my-trusthub/page-data";
 import { SessionCard } from "@/components/my-trusthub/session-card";
 
@@ -29,6 +30,7 @@ export default async function ProjectPage({
     searchParams,
   ]);
   const { adapter, user } = workspace;
+  const internalCanary = isMyTrustHubCanaryOnly();
   const [project, memberships, saved, sessions] = await Promise.all([
     adapter.getProject(projectId),
     adapter.getProjectMemberships(projectId),
@@ -119,7 +121,7 @@ export default async function ProjectPage({
             );
           }) : (
             <MyTrustHubEmpty title="No Saved Research in this Project">
-              <p>Add the controlled Saved entity below.</p>
+              <p>{internalCanary ? "Add the controlled Saved entity below." : "Save a profile from its Trust Hub page, then add it to this Project."}</p>
             </MyTrustHubEmpty>
           )}
         </article>

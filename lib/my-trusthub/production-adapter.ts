@@ -12,11 +12,21 @@ type RpcResult = { data: unknown; error: { message: string; code?: string } | nu
 type QueryResult = PromiseLike<RpcResult>;
 type SelectQuery = QueryResult & { eq(column: string, value: unknown): QueryResult };
 
+interface ProfileInsert {
+  select(columns: "user_id"): QueryResult;
+}
+
+interface ProfileTable {
+  select(columns?: string): SelectQuery;
+  upsert(
+    values: { user_id: string },
+    options: { onConflict: "user_id"; ignoreDuplicates: true },
+  ): ProfileInsert;
+}
+
 interface SchemaApi {
   rpc(name: string, args?: Record<string, unknown>): Promise<RpcResult>;
-  from(table: string): {
-    select(columns?: string): SelectQuery;
-  };
+  from(table: string): ProfileTable;
 }
 
 interface RuntimeClient {
@@ -423,6 +433,40 @@ export class ProductionMyTrustHubAdapter {
     return rows<Record<string, unknown>>(await this.rpc("get_watch_observation_history", { p_saved_entity_id: savedRef, p_limit: limit })).map((row) => ({
       occurredAt: String(row.occurred_at), type: row.entry_type as WatchObservationHistoryEntry["type"], title: String(row.title), capabilityKey: row.capability_key as string | null, sourceOrganization: row.source_organization as string | null, alertRef: row.alert_id as string | null, eventState: row.event_state as WatchObservationHistoryEntry["eventState"],
     }));
+  }
+
+  /**
+   * Insert this session's own profile when it is missing. There is no user-id
+   * argument: the only value written is the signed-in account from getUser().
+   * The own-row policy refuses any other id. A repeat is a no-op and does not
+   * change notification preferences. A row inserted by this call keeps the
+   * trigger defaults, then turns the email preference off through
+   * update_notification_preferences. This does not enable email sending.
+   */
+  async ensureOwnProfile(): Promise<void> {
+    const user = await this.getUser();
+    if (!user) throw new Error("My TrustHub profile requires the signed-in account");
+    const result = await this.client.schema("consumer").from("consumer_profiles").upsert(
+      { user_id: user.id },
+      { onConflict: "user_id", ignoreDuplicates: true },
+    ).select("user_id");
+    if (result.error) fail(result.error);
+    const createdRows = Array.isArray(result.data) ? result.data : [];
+    if (createdRows.length === 0) return;
+    if (createdRows.some((row) => (row as { user_id?: string }).user_id !== user.id)) {
+      throw new Error("My TrustHub profile insert returned an unexpected account");
+    }
+    const preferences = await this.getNotificationPreferences();
+    await this.updateNotificationPreferences({
+      p0EmailEnabled: false,
+      p1DigestEnabled: preferences.p1DigestEnabled,
+      p2DigestEnabled: preferences.p2DigestEnabled,
+      periodicWatchSummaryEnabled: preferences.periodicWatchSummaryEnabled,
+      timezone: preferences.timezone,
+      digestTimeLocal: preferences.digestTimeLocal,
+      expectedRowVersion: preferences.rowVersion,
+      idempotencyKey: randomUUID(),
+    });
   }
 
   async getNotificationPreferences(): Promise<NotificationPreferences> {

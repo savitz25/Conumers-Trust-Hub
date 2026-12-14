@@ -20,6 +20,7 @@ import {
   MyTrustHubShell,
   PageHeading,
 } from "@/components/my-trusthub/my-shell";
+import { isMyTrustHubCanaryOnly } from "@/lib/my-trusthub/canary-access";
 import { isMyTrustHubFeatureEnabled } from "@/lib/my-trusthub/feature-flags";
 import { requireWorkspace } from "@/lib/my-trusthub/page-data";
 import { IsolatedSaved } from '@/components/my-trusthub/isolated-saved';
@@ -51,6 +52,7 @@ export default async function SavedPage({
   const activeProjects = projects.filter((project) => project.status === "active");
   const canSave = isMyTrustHubFeatureEnabled("MY_TRUSTHUB_SAVED_ENABLED");
   const canUseSessions = isMyTrustHubFeatureEnabled("MY_TRUSTHUB_SESSIONS_ENABLED");
+  const internalCanary = isMyTrustHubCanaryOnly();
 
   return (
     <MyTrustHubShell active="Saved" email={user.email ?? "Signed in"}>
@@ -82,7 +84,7 @@ export default async function SavedPage({
           <p className="myth-muted">Stores aggregate inventory planning fields only. It never starts a Watch or changes provider visibility.</p>
         </details>
       ) : null}
-      {canSave ? (
+      {canSave && internalCanary ? (
         <details className="myth-create">
           <summary>Save controlled canary entity</summary>
           <AnalyticsForm action={saveCanaryEntityAction} className="myth-form myth-form-grid" analyticsEvent="profile_save_intent">
@@ -103,7 +105,7 @@ export default async function SavedPage({
             parent identity-governance path.
           </p>
         </details>
-      ) : (
+      ) : canSave ? null : (
         <p className="myth-warning">Save mutations are disabled by the launch gate.</p>
       )}
       <section className="myth-grid">
@@ -194,7 +196,9 @@ export default async function SavedPage({
           )) : (
             <MyTrustHubEmpty title="Nothing Saved yet">
               <p>
-                Save the controlled canary entity. Saving never starts a Watch.
+                {internalCanary
+                  ? "Save the controlled canary entity. Saving never starts a Watch."
+                  : "Save a profile from its Trust Hub page. Saving never starts a Watch."}
               </p>
             </MyTrustHubEmpty>
           )}
