@@ -94,6 +94,23 @@ export function accountRuntime(env: AccountEnv): { origin: string; backend: stri
   if (origin !== originOnly(env.MY_TRUSTHUB_TEST_ORIGIN) || backend !== originOnly(env.MY_TRUSTHUB_TEST_SUPABASE_URL)) return null;
   return { origin, backend };
 }
+/**
+ * Eligible sign-in goes to the validated workspace path. Password setup stays
+ * on its own screen. A sign-out that could not be confirmed stays on sign-in
+ * so the retry warning remains. Signup, email link, and recovery stay put.
+ * Ineligible or unsigned sessions are not sent into the workspace.
+ */
+export function admittedWorkspaceRedirect(
+  operation: 'signup' | 'login' | 'link' | 'recovery' | 'password',
+  user: AccountUser | null,
+  env: AccountEnv,
+  next: string,
+  signOutUnconfirmed: boolean,
+): string | null {
+  if (operation !== 'login' || signOutUnconfirmed) return null;
+  if (!admitted(user, env)) return null;
+  return next;
+}
 /** Paths only: no research, opaque handoff tokens or arbitrary query payloads. */
 export function safeReturn(value: unknown): string {
   if (typeof value !== 'string' || value.length > 300 || !value.startsWith('/') || value.startsWith('//')) return '/my';
