@@ -1,6 +1,7 @@
 import { ASSERTION_HEADER, boundedBody, signAssertion, type AssertionKey, type Scope } from './service-assertion.ts';
 import { ISOLATED_TARGET, SOURCE_PATH, type DeploymentTarget } from './isolated-config.ts';
 import { RuntimeError } from './runtime.ts';
+import { SourceBusyError } from './source-read-retry.ts';
 import type { ProfileIdentity } from '../contracts/v2-3-profile-save.ts';
 
 /** The one identity grain a Move mover is saved by: hub `move`, class `mover`,
@@ -32,7 +33,15 @@ export class SourceChannel {
       signal: AbortSignal.timeout(5000), headers: { 'Content-Type': 'application/json',
         [ASSERTION_HEADER]: signAssertion(this.key, 'ask', target, scope, bytes, browser, session, null, Date.now(), this.target),
         ...(this.bypass ? { 'x-vercel-protection-bypass': this.bypass } : {}) } });
-    if (!response.ok || response.headers.get('content-type')?.split(';')[0] !== 'application/json') throw new RuntimeError('unavailable');
+    const contentType = response.headers.get('content-type')?.split(';')[0];
+    if (!response.ok || contentType !== 'application/json') {
+      if (response.status === 503 && contentType === 'application/json') {
+        let parsed: unknown;
+        try { parsed = JSON.parse((await boundedBody(response)).toString('utf8')); } catch { parsed = null; }
+        if (parsed && typeof parsed === 'object' && (parsed as { ok?: unknown }).ok === false && (parsed as { error?: unknown }).error === 'busy') throw new SourceBusyError();
+      }
+      throw new RuntimeError('unavailable');
+    }
     const result = JSON.parse((await boundedBody(response)).toString('utf8'));
     if (result?.ok !== true) throw new RuntimeError('unavailable');
     return result.result;

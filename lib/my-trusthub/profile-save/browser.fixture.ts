@@ -3,10 +3,11 @@ import {mkdtempSync} from 'node:fs';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {handleProfileConfirmation,PROFILE_CONFIRM_PATH,type BrowserBindings,type BrowserParent,type Confirmation,type DirectIntent,type SourceSnapshot} from './browser.ts';
-import {ParentProfileSaveRuntime,type VerifiedCaller} from './runtime.ts';
+import {ParentProfileSaveRuntime,RuntimeError,type VerifiedCaller} from './runtime.ts';
+import {SourceBusyError} from './source-read-retry.ts';
 import {SqliteHarnessBackend} from '../../../scripts/qa/v23-sqlite-backend.ts';
 import {TRANSFER_VERSION,TRANSFER_VERSION_V3,profileKey,type GuestStageInput,type GuestStageRef} from '../contracts/v2-3-profile-transfer.ts';
-export async function fixture(options:{origin?:string;sourceOrigin?:string;zeroProjects?:boolean;nativeId?:string;environment?:'isolated'|'production';isolatedBackendVerified?:boolean;intent?:DirectIntent;hub?:'move'|'lender'|'insurance'|'investor'|'contractor'|'senior';slug?:string;beforeConsume?:(caller:VerifiedCaller)=>void}={}){
+export async function fixture(options:{origin?:string;sourceOrigin?:string;zeroProjects?:boolean;nativeId?:string;environment?:'isolated'|'production';isolatedBackendVerified?:boolean;intent?:DirectIntent;hub?:'move'|'lender'|'insurance'|'investor'|'contractor'|'senior';slug?:string;beforeConsume?:(caller:VerifiedCaller)=>void;sourceScript?:Array<'busy'|'deny'|'ok'>;arrivalStatus?:number;sleep?:(ms:number)=>Promise<void>}={}){
   let now=1000,parent:BrowserParent|null=null;
   const environment=options.environment??'isolated';
   const hub=options.hub??'move';
@@ -58,7 +59,15 @@ export async function fixture(options:{origin?:string;sourceOrigin?:string;zeroP
   const released:string[]=[];
   const first:SourceSnapshot={...continuation,...stage,manifest,browserProof:caller.browserBinding,requestPrefix:'r'.repeat(43)} as SourceSnapshot;
   const sources=new Map<string,SourceSnapshot>([[continuation.continuationRef,first]]);
-  const b:BrowserBindings={origin,registry,now:()=>now,source:async(_r,ref)=>sources.get(ref)??first,
+  const script=options.sourceScript?[...options.sourceScript]:null;
+  let sourceCalls=0;
+  const b:BrowserBindings={origin,registry,now:()=>now,source:async(_r,ref)=>{
+    sourceCalls++;
+    const step=script?.shift();
+    if(step==='busy')throw new SourceBusyError();
+    if(step==='deny')throw new RuntimeError('unauthorized');
+    return sources.get(ref)??first;
+  },...(options.sleep?{sleep:options.sleep,jitterMs:()=>0}:{}),
     parent:async()=>parent,projects:async()=>options.zeroProjects?[]:[{ref:'p'.repeat(43),label:'Test Project'}],
     store:{put:async(k,v)=>{records.set(k,v);},withRecord:async(k,work)=>work(records.get(k)??null,async()=>{const c=records.get(k);if(c)checkpoints.push(structuredClone(c));})},
     runtime:async(_r,c,p)=>{caller={...caller,parent:{subject:p.subject,sessionBinding:p.session,admitted:true},exchange:c.contextCandidateRef??'fixture-exchange',selectionConfirmed:true,confirmedTransferRef:c.source.transferRef,confirmedAccountContextRef:c.contextCandidateRef};return runtime;},
@@ -69,7 +78,8 @@ export async function fixture(options:{origin?:string;sourceOrigin?:string;zeroP
   const post=(body:string,cookie='',from=origin)=>new Request(origin+PROFILE_CONFIRM_PATH,{method:'POST',headers:{'content-type':'application/x-www-form-urlencoded',origin:from,cookie},body});
   const arrivalBody=(ref:string,intent?:string)=>new URLSearchParams({continuationRef:ref,...(intent?{intent}:{})}).toString();
   const arrival=await handleProfileConfirmation(post(arrivalBody(continuation.continuationRef,options.intent),'',sourceOrigin),b);
-  assert.equal(arrival.status,303);const cookie=arrival.headers.get('set-cookie')!.split(';')[0];
+  assert.equal(arrival.status,options.arrivalStatus??303);
+  const cookie=arrival.status===303?arrival.headers.get('set-cookie')!.split(';')[0]:'';
   const get=()=>handleProfileConfirmation(new Request(origin+PROFILE_CONFIRM_PATH,{headers:{cookie}}),b);
   const confirm=async(project='')=>{const page=await (await get()).text();const csrf=/name="csrf" value="([^"]+)"/.exec(page)?.[1];return handleProfileConfirmation(post(new URLSearchParams({csrf:csrf??'',confirm:'yes',project}).toString(),cookie),b);};
   // A later click from the same source profile: fresh stage, continuation and request prefix.
@@ -86,7 +96,7 @@ export async function fixture(options:{origin?:string;sourceOrigin?:string;zeroP
     assert.equal(r.status,303);const next=r.headers.get('set-cookie')!.split(';')[0];
     return {cookie:next,get:()=>handleProfileConfirmation(new Request(origin+PROFILE_CONFIRM_PATH,{headers:{cookie:next}}),b)};
   };
-  return {b,backend,get,confirm,post,cookie,records,origin,sourceOrigin,continuation,checkpoints,again,arrivalBody,stage:stage2,get acks(){return acks;},get unsaves(){return unsaves;},
+  return {b,backend,get,confirm,post,cookie,records,origin,sourceOrigin,continuation,checkpoints,again,arrival,arrivalBody,stage:stage2,get acks(){return acks;},get unsaves(){return unsaves;},get sourceCalls(){return sourceCalls;},
     /** Request keys the parent acknowledged as no longer saved in the account. */
     released,refuseUnsave(value=true){refuseUnsave=value;},fileInProject(value=true){filed=value;},
     login(subject='consumer-a',session='session-a'){parent={subject,session,label:'Test account'};},logout(){parent=null;},expire(){now=700000;},close(){backend.close();}};
