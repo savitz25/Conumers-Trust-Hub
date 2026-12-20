@@ -9,6 +9,7 @@ const savedSurfaces = [
   "app/my/projects/[projectId]/page.tsx",
   "app/my/sessions/[sessionId]/page.tsx",
   "app/my/you/page.tsx",
+  "app/my/hubs/move/page.tsx",
 ];
 
 test("signed-out or unavailable private workspace routes use the sign-in gate", () => {

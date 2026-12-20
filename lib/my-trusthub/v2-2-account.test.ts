@@ -126,7 +126,7 @@ test('preview requires an explicit isolated pair and cannot use production Auth/
   assert.equal(accountRuntime({ ...local, NEXT_PUBLIC_MY_TRUSTHUB_SUPABASE_URL: PARENT_BACKEND, MY_TRUSTHUB_TEST_SUPABASE_URL: PARENT_BACKEND }), null);
 });
 test('normalized return allowlist preserves supported task and rejects malicious/recursive destinations', () => {
-  for (const path of ['/my/saved', '/my/projects', `/my/projects/${user.id}`, `/my/sessions/${user.id}`, '/my/you']) assert.equal(safeReturn(path), path);
+  for (const path of ['/my/saved', '/my/projects', `/my/projects/${user.id}`, `/my/sessions/${user.id}`, '/my/you', '/my/hubs/move']) assert.equal(safeReturn(path), path);
   assert.equal(safeReturn('/my/projects/../saved'), '/my/saved');
   for (const path of ['/my/../../ask', '/my/%2e%2e/ask', '/my/..%5c..%5cevil', '//evil.example', '/\\evil.example', 'https://evil.example', '/my/sign-in', '/my/recover', '/my/handoff/finish', '/auth/callback', '/my/saved?notes=private', '/my/saved#secret', '/my/%252e%252e/ask', '/my/%', '/my/%00saved', '', null]) assert.equal(safeReturn(path), '/my', String(path));
 });
