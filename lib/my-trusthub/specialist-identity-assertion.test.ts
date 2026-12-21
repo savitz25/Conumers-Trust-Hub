@@ -93,6 +93,17 @@ test("continuation and revoke endpoints stay closed without the local test flag"
   }, ENV, TEST_KEY);
   assert.equal(revoked.status, 200);
   assert.equal(revoked.body.grantsBlocked, true);
+  const assertion = JSON.parse(String(revoked.body.assertion));
+  assert.equal(assertion.unlink, true);
+  assert.equal(assertion.purpose, "move.session:revoke");
+  assert.equal(assertion.sub, "central-a");
+  assert.equal(postSpecialistRevoke({
+    centralSubject: "central-a",
+    centralProof: "synthetic-proof:central-a",
+    nonceCookie: "cookie-value",
+    now: NOW,
+    unlink: true,
+  }, {}).status, 404);
   const blocked = postSpecialistContinuation({
     centralSubject: "central-a",
     centralProof: "synthetic-proof:central-a",
