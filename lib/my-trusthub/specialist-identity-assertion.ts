@@ -18,9 +18,6 @@ export const PRODUCTION_MOVE_AUDIENCE = "https://www.movetrusthub.com" as const;
 export const MAX_ASSERTION_TTL_MS = 60_000;
 export const MAX_CENTRAL_SESSION_MS = 24 * 60 * 60 * 1000;
 
-/** Synthetic test public key. Verification of local fixtures uses this value only when a caller passes it or relies on this local default. */
-export const SYNTHETIC_TEST_PUBLIC_SPKI = "MCowBQYDK2VwAyEAgYvu85jq2iujgcFS74cJMfK3WQlmY4GTrD5YYJXNiQI=";
-
 export type SpecialistAssertionClaims = {
   aud: string;
   centralExp: number;

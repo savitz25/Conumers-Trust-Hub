@@ -5,7 +5,6 @@ import { readFileSync } from "node:fs";
 import {
   PRODUCTION_MOVE_AUDIENCE,
   SYNTHETIC_MOVE_AUDIENCE,
-  SYNTHETIC_TEST_PUBLIC_SPKI,
   browserBindingHash,
   signSyntheticAssertion,
   syntheticIdentityRuntimeAllowed,
@@ -13,7 +12,7 @@ import {
   type SpecialistAssertionClaims,
 } from "./specialist-identity-assertion.ts";
 import { issueAuthenticatedSpecialistAssertion, postSpecialistContinuation, postSpecialistRevoke, resetSyntheticAskIdentity } from "./specialist-identity-endpoint.ts";
-import { SYNTHETIC_TEST_PRIVATE_PKCS8 } from "./specialist-identity-test-only-key.ts";
+import { SYNTHETIC_TEST_PRIVATE_PKCS8, SYNTHETIC_TEST_PUBLIC_SPKI } from "./specialist-identity-test-only-key.ts";
 
 const ENV = { MTH_SPECIALIST_IDENTITY_SYNTHETIC: "local-test" };
 const TEST_KEY = SYNTHETIC_TEST_PRIVATE_PKCS8;
@@ -51,6 +50,16 @@ test("the synthetic key signs a short-lived audience-bound assertion and refuses
   assert.deepEqual(signSyntheticAssertion(claims({ aud: PRODUCTION_MOVE_AUDIENCE }), TEST_KEY), { ok: false, reason: "production_audience_refused" });
   assert.equal(signSyntheticAssertion(claims({ exp: NOW + 120_000 }), TEST_KEY).ok, false);
   assert.equal(signSyntheticAssertion(claims()).ok, false);
+});
+
+test("production identity modules do not embed the synthetic key material", () => {
+  const assertion = readFileSync(new URL("./specialist-identity-assertion.ts", import.meta.url), "utf8");
+  const endpoint = readFileSync(new URL("./specialist-identity-endpoint.ts", import.meta.url), "utf8");
+  for (const source of [assertion, endpoint]) {
+    assert.equal(source.includes(SYNTHETIC_TEST_PRIVATE_PKCS8), false);
+    assert.equal(source.includes(SYNTHETIC_TEST_PUBLIC_SPKI), false);
+    assert.equal(source.includes("specialist-identity-test-only-key"), false);
+  }
 });
 
 test("app routes do not import the synthetic private key module", () => {
