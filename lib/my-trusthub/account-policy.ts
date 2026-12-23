@@ -129,6 +129,23 @@ export function captchaState(env: AccountEnv, token: string): 'ready' | 'missing
   if (!env.NEXT_PUBLIC_MY_TRUSTHUB_TURNSTILE_SITE_KEY?.trim()) return 'unconfigured';
   return token && token.length <= 4096 ? 'ready' : 'missing';
 }
+
+/** Proposed dual-hub loopback. Not a dashboard approval. */
+export const ASK_QA_SUPABASE_URL = 'https://rhnqsgnxllxuiemqwjwr.supabase.co';
+export const PROPOSED_ASK_QA_LOOPBACK_ORIGIN = 'http://127.0.0.1:3410';
+
+/**
+ * Password sign-in may omit Turnstile only for the explicit ASK_QA loopback pair
+ * when the site key is unset. Production and every other project still fail closed.
+ */
+export function passwordLoginSkipsCaptcha(env: AccountEnv): boolean {
+  if (env.VERCEL_ENV === 'production') return false;
+  if (env.NEXT_PUBLIC_MY_TRUSTHUB_TURNSTILE_SITE_KEY?.trim()) return false;
+  const runtime = accountRuntime(env);
+  if (!runtime) return false;
+  if (runtime.backend !== ASK_QA_SUPABASE_URL) return false;
+  return runtime.origin === PROPOSED_ASK_QA_LOOPBACK_ORIGIN;
+}
 export function recentVerifiedAuthentication(claims: Record<string, unknown> | null, userId: string, now = Date.now()): boolean {
   if (!claims || claims.sub !== userId || !Array.isArray(claims.amr)) return false;
   return claims.amr.some((entry: unknown) => {

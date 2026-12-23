@@ -1,6 +1,6 @@
 import Link from 'next/link';
 import { redirect } from 'next/navigation';
-import { accountFormAvailable, accessMode, admitted, admittedWorkspaceRedirect, safeReturn, isolatedSaveAccount, registrationInvitationAvailable } from '@/lib/my-trusthub/account-policy';
+import { accountFormAvailable, accessMode, admitted, admittedWorkspaceRedirect, safeReturn, isolatedSaveAccount, passwordLoginSkipsCaptcha, registrationInvitationAvailable } from '@/lib/my-trusthub/account-policy';
 import type { AccountOperation } from '@/lib/my-trusthub/account-service';
 import { createMyTrustHubSupabaseClient } from '@/lib/supabase/server';
 import { signOutAccountAction } from '@/app/my/account-actions';
@@ -37,7 +37,7 @@ export async function AccountEntry({ operation, query }: { operation: AccountOpe
       <form action={signOutAccountAction}><input type="hidden" name="next" value={next} /><button className="myth-secondary">Sign out to use another account</button></form>
     </> : operation === 'password' && !allowed ? <p>Sign in again or use a fresh recovery email before setting a password.</p> : <>
       {operation === 'password' ? <p data-ph-mask="true">Changing the password for {user?.email}. Your account and saved research stay the same. A recent verified sign-in is required.</p> : null}
-      <AccountForm operation={operation} next={next} expectedUserId={operation === 'password' ? user?.id : undefined} siteKey={process.env.NEXT_PUBLIC_MY_TRUSTHUB_TURNSTILE_SITE_KEY} />
+      <AccountForm operation={operation} next={next} expectedUserId={operation === 'password' ? user?.id : undefined} siteKey={process.env.NEXT_PUBLIC_MY_TRUSTHUB_TURNSTILE_SITE_KEY} passwordLoginWithoutCaptcha={operation === 'login' && passwordLoginSkipsCaptcha(process.env)} />
     </>}
     <nav aria-label="Account options" className="myth-account-options">
       {!saveOnly && registrationAvailable ? <Link href={href('/my/create-account')} aria-current={current === '/my/create-account' ? 'page' : undefined}>Create account</Link> : null}
