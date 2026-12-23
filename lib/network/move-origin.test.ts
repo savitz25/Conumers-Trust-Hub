@@ -5,7 +5,14 @@ import { buildMoveDeepLink } from '../orchestration/journey-links.ts';
 import { buildAskResearchRoute } from './ask-research-route.ts';
 import { resolveEntityDestination } from './entity-destination.ts';
 import { orchestrateGuidedResearch } from '../guided-research/orchestrator.ts';
-import { moveOrigin, PRODUCTION_MOVE_ORIGIN, rewriteMoveSpecialistHref } from './move-origin.ts';
+import { ASK_QA_SUPABASE_URL as ACCOUNT_ASK_QA_SUPABASE_URL } from '../my-trusthub/account-policy.ts';
+import {
+  APPROVED_MOVE_QA_LOOPBACK_ORIGIN,
+  ASK_QA_SUPABASE_URL,
+  moveOrigin,
+  PRODUCTION_MOVE_ORIGIN,
+  rewriteMoveSpecialistHref,
+} from './move-origin.ts';
 import { switcherEntries } from './registry.ts';
 
 const PREVIEW = 'https://move-trust-hg9c479w8-savitz25-s-projects.vercel.app';
@@ -25,6 +32,25 @@ function withEnv(name: string, value: string | undefined, run: () => void) {
 
 function withOrigin(value: string | undefined, run: () => void) {
   withEnv('NEXT_PUBLIC_MOVE_ORIGIN', value, run);
+}
+
+function withMany(values: Record<string, string | undefined>, run: () => void) {
+  const names = Object.keys(values);
+  const previous = new Map(names.map((name) => [name, process.env[name]]));
+  for (const name of names) {
+    const value = values[name];
+    if (value === undefined) delete process.env[name];
+    else process.env[name] = value;
+  }
+  try {
+    run();
+  } finally {
+    for (const name of names) {
+      const prior = previous.get(name);
+      if (prior === undefined) delete process.env[name];
+      else process.env[name] = prior;
+    }
+  }
 }
 
 async function withOriginAsync(value: string | undefined, run: () => Promise<void>) {
@@ -264,6 +290,75 @@ test('movers in Florida profile and next-action hrefs honor the preview Move ori
   } finally {
     globalThis.fetch = original;
   }
+});
+
+test('ASK_QA admits only the approved loopback and refuses every other handoff', () => {
+  assert.equal(ASK_QA_SUPABASE_URL, ACCOUNT_ASK_QA_SUPABASE_URL);
+  const qaBackend = { NEXT_PUBLIC_MY_TRUSTHUB_SUPABASE_URL: ASK_QA_SUPABASE_URL };
+  const approved = {
+    ...qaBackend,
+    NEXT_PUBLIC_MOVE_QA_ORIGIN_APPROVED: '1',
+    VERCEL_ENV: 'preview',
+    NODE_ENV: 'production',
+    NEXT_PUBLIC_MOVE_ORIGIN: APPROVED_MOVE_QA_LOOPBACK_ORIGIN,
+  };
+  withMany(approved, () => {
+    assert.equal(moveOrigin(), APPROVED_MOVE_QA_LOOPBACK_ORIGIN);
+    const href = rewriteMoveSpecialistHref('https://www.movetrusthub.com/florida?src=ask&state=FL#keep');
+    const url = new URL(href);
+    assert.equal(url.origin, APPROVED_MOVE_QA_LOOPBACK_ORIGIN);
+    assert.equal(url.pathname, '/florida');
+    assert.equal(url.searchParams.get('src'), 'ask');
+    assert.equal(url.hash, '#keep');
+  });
+  withMany({ ...approved, NEXT_PUBLIC_MOVE_ORIGIN: `${APPROVED_MOVE_QA_LOOPBACK_ORIGIN}/` }, () => {
+    assert.equal(moveOrigin(), APPROVED_MOVE_QA_LOOPBACK_ORIGIN);
+  });
+  const refused = [
+    { ...approved, NEXT_PUBLIC_MOVE_QA_ORIGIN_APPROVED: undefined },
+    { ...approved, NEXT_PUBLIC_MOVE_QA_ORIGIN_APPROVED: 'true' },
+    { ...approved, VERCEL_ENV: 'production' },
+    { ...approved, NEXT_PUBLIC_MOVE_ORIGIN: undefined },
+    { ...approved, NEXT_PUBLIC_MOVE_ORIGIN: 'http://localhost:3411' },
+    { ...approved, NEXT_PUBLIC_MOVE_ORIGIN: 'http://127.0.0.1:3410' },
+    { ...approved, NEXT_PUBLIC_MOVE_ORIGIN: 'http://127.0.0.1:3001' },
+    { ...approved, NEXT_PUBLIC_MOVE_ORIGIN: 'https://127.0.0.1:3411' },
+    { ...approved, NEXT_PUBLIC_MOVE_ORIGIN: 'http://127.0.0.1:3411/auth/callback' },
+    { ...approved, NEXT_PUBLIC_MOVE_ORIGIN: 'http://user:pass@127.0.0.1:3411' },
+    { ...approved, NEXT_PUBLIC_MOVE_ORIGIN: 'http://127.0.0.1:3411?next=/' },
+    { ...approved, NEXT_PUBLIC_MOVE_ORIGIN: PRODUCTION_MOVE_ORIGIN },
+    { ...approved, NEXT_PUBLIC_MOVE_ORIGIN: PREVIEW },
+    { ...approved, NEXT_PUBLIC_MOVE_ORIGIN: 'http://evil.example' },
+    { ...qaBackend, VERCEL_ENV: 'production', NODE_ENV: 'production', NEXT_PUBLIC_MOVE_ORIGIN: PRODUCTION_MOVE_ORIGIN },
+    { ...qaBackend, NODE_ENV: 'development', NEXT_PUBLIC_MOVE_ORIGIN: 'http://localhost:3001' },
+  ];
+  for (const env of refused) {
+    withMany(env, () => {
+      assert.throws(() => moveOrigin(), /ASK_QA requires the approved Move loopback/);
+      assert.throws(() => rewriteMoveSpecialistHref('https://www.movetrusthub.com/florida'), /ASK_QA requires the approved Move loopback/);
+    });
+  }
+  withMany({
+    NEXT_PUBLIC_MY_TRUSTHUB_SUPABASE_URL: 'https://qvvxvbcdmbjzrgvwjatw.supabase.co',
+    NEXT_PUBLIC_MOVE_QA_ORIGIN_APPROVED: '1',
+    VERCEL_ENV: 'production',
+    NODE_ENV: 'production',
+    NEXT_PUBLIC_MOVE_ORIGIN: APPROVED_MOVE_QA_LOOPBACK_ORIGIN,
+  }, () => {
+    assert.equal(moveOrigin(), PRODUCTION_MOVE_ORIGIN);
+    assert.equal(
+      rewriteMoveSpecialistHref('https://www.movetrusthub.com/florida?src=ask'),
+      'https://www.movetrusthub.com/florida?src=ask',
+    );
+  });
+  withMany({
+    NEXT_PUBLIC_MOVE_QA_ORIGIN_APPROVED: '1',
+    VERCEL_ENV: 'preview',
+    NODE_ENV: 'production',
+    NEXT_PUBLIC_MOVE_ORIGIN: APPROVED_MOVE_QA_LOOPBACK_ORIGIN,
+  }, () => {
+    assert.equal(moveOrigin(), PRODUCTION_MOVE_ORIGIN);
+  });
 });
 
 test('clearing the preview origin restores production Move handoffs', () => {
