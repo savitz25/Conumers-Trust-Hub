@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {handleProfileConfirmation} from './browser.ts';
+import {handleProfileConfirmation,PROFILE_CONFIRM_PATH} from './browser.ts';
+import {SourceBusyError} from './source-read-retry.ts';
 import {fixture} from './browser.fixture.ts';
 
 const RETURN='https://www.movetrusthub.com/companies/fixture-mover';
@@ -112,5 +113,56 @@ test('OC-H arrival accepts only the three intents from the Move origin; the expl
     // No intent: sign-in gate then the existing confirmation form; nothing is saved by a GET.
     f.login();assert.match(await(await f.get()).text(),/Save these selected profiles/);
     assert.equal(f.backend.count('saves'),0);
+  }finally{f.close();}
+});
+
+test('OC-I a busy continuation read is retried and the account commit runs once',async()=>{
+  const f=await fixture({environment:'production',intent:'save',sourceScript:['busy','busy','ok'],sleep:async()=>{}});try{
+    assert.equal(f.sourceCalls,3);
+    f.login();back(await f.get());
+    assert.equal(f.backend.count('saves'),1);assert.equal(f.acks,1);
+    back(await f.get());
+    assert.equal(f.backend.count('saves'),1);
+  }finally{f.close();}
+});
+
+test('OC-J three busy reads stay unavailable and Try again reuses the same continuation once',async()=>{
+  const lines:string[]=[];const warn=console.warn;
+  console.warn=(line?:unknown)=>{lines.push(String(line));};
+  try{
+    const f=await fixture({environment:'production',intent:'save',sourceScript:['busy','busy','busy'],arrivalStatus:503,sleep:async()=>{}});try{
+      assert.equal(f.sourceCalls,3);assert.equal(f.backend.count('saves'),0);assert.equal(f.acks,0);
+      const page=await f.arrival.text();
+      assert.match(page,/Save is unavailable right now/);assert.match(page,/>Try again</);
+      assert.match(page,new RegExp(`name="continuationRef" value="${f.continuation.continuationRef}"`));
+      assert.match(page,/name="intent" value="save"/);
+      const logged=lines.filter(line=>line.includes('my_trusthub_v23_profile_save_unavailable')).at(-1)!;
+      const row=JSON.parse(logged);
+      assert.deepEqual(Object.keys(row).sort(),['action','code','event','requestId']);
+      assert.equal(row.code,'busy');assert.equal(row.action,'source');
+      assert.doesNotMatch(logged,/@/);assert.doesNotMatch(logged,new RegExp(f.continuation.continuationRef));
+      f.login();
+      const again=await handleProfileConfirmation(f.post(f.arrivalBody(f.continuation.continuationRef,'save'),'',f.sourceOrigin),f.b);
+      assert.equal(again.status,303);
+      const cookie=again.headers.get('set-cookie')!.split(';')[0];
+      const read=()=>handleProfileConfirmation(new Request(f.origin+PROFILE_CONFIRM_PATH,{headers:{cookie}}),f.b);
+      back(await read());assert.equal(f.backend.count('saves'),1);
+      back(await read());assert.equal(f.backend.count('saves'),1);
+    }finally{f.close();}
+  }finally{console.warn=warn;}
+});
+
+test('OC-K a refused source read is not retried and commits nothing',async()=>{
+  const f=await fixture({environment:'production',intent:'save',sourceScript:['deny','ok','ok'],arrivalStatus:503,sleep:async()=>{}});try{
+    assert.equal(f.sourceCalls,1);assert.equal(f.backend.count('saves'),0);assert.equal(f.acks,0);
+  }finally{f.close();}
+});
+
+test('OC-L a busy acknowledgement is not retried and does not duplicate the saved row',async()=>{
+  const f=await fixture({environment:'production',intent:'save',sleep:async()=>{}});try{
+    f.login();let calls=0;
+    f.b.acknowledge=async()=>{calls++;throw new SourceBusyError();};
+    back(await f.get());
+    assert.equal(calls,1);assert.equal(f.backend.count('saves'),1);
   }finally{f.close();}
 });

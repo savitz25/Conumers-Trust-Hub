@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
-import { accessMode, accountFormAvailable, accountRuntime, admitted, captchaState, emailRequestAllowed, PARENT_BACKEND, PARENT_ORIGIN, previewAccountAccess, recentVerifiedAuthentication, registrationAllowed, registrationInvitationAvailable, safeReturn, type AccountEnv } from './account-policy.ts';
+import { accessMode, accountFormAvailable, accountRuntime, admitted, admittedWorkspaceRedirect, captchaState, emailRequestAllowed, PARENT_BACKEND, PARENT_ORIGIN, previewAccountAccess, recentVerifiedAuthentication, registrationAllowed, registrationInvitationAvailable, safeReturn, type AccountEnv } from './account-policy.ts';
 import { EMAIL_MESSAGE, RECOVERY_MESSAGE, runAccountOperation, type AuthApi, type Diagnostic, type AccountResult } from './account-service.ts';
 import { exchangeAccountCode } from './account-callback.ts';
 import { importRequestKey, retireAcknowledged } from './guest-retirement.ts';
@@ -64,6 +64,40 @@ test('V2-2 defaults closed to new registration; missing/unknown mode never enabl
   assert.equal(admitted(user, { ...env, MY_TRUSTHUB_ACCESS_MODE: 'typo' }), false);
   assert.equal(registrationAllowed(user.email, { ...env, MY_TRUSTHUB_SIGNUP_ENABLED: undefined }), false);
 });
+test('eligible sign-in opens the workspace; ineligible, password, and failed sign-out do not', () => {
+  const pilot = { ...env, MY_TRUSTHUB_ACCESS_MODE: 'invitation', MY_TRUSTHUB_INVITED_EMAILS: user.email };
+  assert.equal(admittedWorkspaceRedirect('login', user, env, '/my', false), '/my');
+  assert.equal(admittedWorkspaceRedirect('login', user, pilot, '/my/saved', false), '/my/saved');
+  assert.equal(admittedWorkspaceRedirect('login', user, pilot, '/my/projects', false), '/my/projects');
+  assert.equal(admittedWorkspaceRedirect('login', user, pilot, '/my', true), null);
+  assert.equal(admittedWorkspaceRedirect('login', null, pilot, '/my', false), null);
+  assert.equal(admittedWorkspaceRedirect('login', { ...user, email_confirmed_at: undefined }, pilot, '/my', false), null);
+  assert.equal(admittedWorkspaceRedirect('login', { ...user, email: 'other@example.test' }, pilot, '/my', false), null);
+  assert.equal(admittedWorkspaceRedirect('login', user, { ...pilot, MY_TRUSTHUB_ENABLED: 'false' }, '/my', false), null);
+  assert.equal(admittedWorkspaceRedirect('login', user, { ...env, MY_TRUSTHUB_ACCESS_MODE: 'closed' }, '/my', false), null);
+  assert.equal(admittedWorkspaceRedirect('signup', user, pilot, '/my', false), null);
+  assert.equal(admittedWorkspaceRedirect('link', user, pilot, '/my', false), null);
+  assert.equal(admittedWorkspaceRedirect('recovery', user, pilot, '/my', false), null);
+  assert.equal(admittedWorkspaceRedirect('password', user, pilot, '/my', false), null);
+  const internal = { ...env, MY_TRUSTHUB_ACCESS_MODE: 'internal', MY_TRUSTHUB_CANARY_USER_IDS: user.id };
+  assert.equal(admittedWorkspaceRedirect('login', user, internal, '/my', false), null);
+  assert.equal(admittedWorkspaceRedirect('login', { ...user, app_metadata: { my_trusthub_canary: true } }, internal, '/my/you', false), '/my/you');
+  const entry = readFileSync(new URL('../../components/my-trusthub/account-entry.tsx', import.meta.url), 'utf8');
+  assert.match(entry, /const next = safeReturn\(query\.next\)/);
+  assert.match(entry, /query\.error === 'signout'/);
+  assert.match(entry, /admittedWorkspaceRedirect\(operation, user, process\.env, next, signOutUnconfirmed\)/);
+  assert.match(entry, /if \(workspace\) redirect\(workspace\)/);
+  assert.match(entry, /Sign out before creating an account\. This session keeps its saved research\./);
+  assert.match(entry, /Sign out before requesting an email sign-in link\. This session keeps its saved research\./);
+  assert.match(entry, /Sign out before recovering a password\. This session keeps its saved research\./);
+  assert.match(entry, /Go to your workspace/);
+  assert.match(entry, /This account is not eligible for this workspace/);
+  assert.match(entry, /href\('\/my\/create-account'\)/);
+  assert.match(entry, /href\('\/my\/sign-in'\)/);
+  assert.match(entry, /href\('\/my\/email-link'\)/);
+  assert.match(entry, /href\('\/my\/recover'\)/);
+  assert.match(entry, /aria-current=\{current === '\/my\/sign-in' \? 'page' : undefined\}/);
+});
 test('ordinary invitation user needs verified email and server allowlist, not founder claim/business role', () => {
   const pilot = { ...env, MY_TRUSTHUB_ACCESS_MODE: 'invitation', MY_TRUSTHUB_INVITED_EMAILS: user.email };
   assert.equal(admitted(user, pilot), true);
@@ -92,7 +126,7 @@ test('preview requires an explicit isolated pair and cannot use production Auth/
   assert.equal(accountRuntime({ ...local, NEXT_PUBLIC_MY_TRUSTHUB_SUPABASE_URL: PARENT_BACKEND, MY_TRUSTHUB_TEST_SUPABASE_URL: PARENT_BACKEND }), null);
 });
 test('normalized return allowlist preserves supported task and rejects malicious/recursive destinations', () => {
-  for (const path of ['/my/saved', '/my/projects', `/my/projects/${user.id}`, `/my/sessions/${user.id}`, '/my/you']) assert.equal(safeReturn(path), path);
+  for (const path of ['/my/saved', '/my/projects', `/my/projects/${user.id}`, `/my/sessions/${user.id}`, '/my/you', '/my/hubs/move']) assert.equal(safeReturn(path), path);
   assert.equal(safeReturn('/my/projects/../saved'), '/my/saved');
   for (const path of ['/my/../../ask', '/my/%2e%2e/ask', '/my/..%5c..%5cevil', '//evil.example', '/\\evil.example', 'https://evil.example', '/my/sign-in', '/my/recover', '/my/handoff/finish', '/auth/callback', '/my/saved?notes=private', '/my/saved#secret', '/my/%252e%252e/ask', '/my/%', '/my/%00saved', '', null]) assert.equal(safeReturn(path), '/my', String(path));
 });

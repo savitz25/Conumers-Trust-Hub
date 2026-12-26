@@ -1,5 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { accountFormAvailable, accountRuntime, admitted, captchaState, emailRequestAllowed, enabled, recentVerifiedAuthentication, registrationAllowed, safeReturn, type AccountEnv } from './account-policy.ts';
+import { accountFormAvailable, accountRuntime, admitted, captchaState, emailRequestAllowed, enabled, passwordLoginSkipsCaptcha, recentVerifiedAuthentication, registrationAllowed, safeReturn, type AccountEnv } from './account-policy.ts';
 
 export type AccountOperation = 'signup' | 'login' | 'link' | 'recovery' | 'password';
 export type AccountResult = { message?: string; error?: string; destination?: string; completion?: 'login' | 'password' };
@@ -41,8 +41,11 @@ export async function runAccountOperation(operation: AccountOperation, form: For
     }
     if (!email || email.length > 254 || !/^\S+@\S+\.\S+$/.test(email)) return { error: 'Enter a valid email address.' };
     const challenge = captchaState(env, token);
-    if (challenge === 'unconfigured') { diagnostic('configuration_missing'); return { error: 'Security verification is unavailable. Please try again later.' }; }
-    if (challenge === 'missing') return { error: 'Complete a fresh security check, then try again.' };
+    const qaPasswordLogin = operation === 'login' && passwordLoginSkipsCaptcha(env);
+    if (!qaPasswordLogin) {
+      if (challenge === 'unconfigured') { diagnostic('configuration_missing'); return { error: 'Security verification is unavailable. Please try again later.' }; }
+      if (challenge === 'missing') return { error: 'Complete a fresh security check, then try again.' };
+    }
     const current = await auth.getUser();
     if (current.error && current.error.name !== 'AuthSessionMissingError') return { error: 'We could not verify the current account. Please reload and try again.' };
     if (current.data.user) return { error: 'Sign out before using a different account. Your saved research will stay in its current account.' };
@@ -59,7 +62,7 @@ export async function runAccountOperation(operation: AccountOperation, form: For
     }
     if (operation === 'login') {
       if (!password || password.length > 128) return { error: LOGIN_ERROR };
-      const result = await auth.signInWithPassword({ email, password, options: { captchaToken: token } });
+      const result = await auth.signInWithPassword(qaPasswordLogin ? { email, password } : { email, password, options: { captchaToken: token } });
       const verified = result.error ? null : await auth.getUser();
       if (result.error || verified?.error || !admitted(verified?.data.user ?? null, env)) {
         diagnostic(result.error ? classify(result.error) : 'admission_blocked');

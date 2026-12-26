@@ -94,6 +94,23 @@ export function accountRuntime(env: AccountEnv): { origin: string; backend: stri
   if (origin !== originOnly(env.MY_TRUSTHUB_TEST_ORIGIN) || backend !== originOnly(env.MY_TRUSTHUB_TEST_SUPABASE_URL)) return null;
   return { origin, backend };
 }
+/**
+ * Eligible sign-in goes to the validated workspace path. Password setup stays
+ * on its own screen. A sign-out that could not be confirmed stays on sign-in
+ * so the retry warning remains. Signup, email link, and recovery stay put.
+ * Ineligible or unsigned sessions are not sent into the workspace.
+ */
+export function admittedWorkspaceRedirect(
+  operation: 'signup' | 'login' | 'link' | 'recovery' | 'password',
+  user: AccountUser | null,
+  env: AccountEnv,
+  next: string,
+  signOutUnconfirmed: boolean,
+): string | null {
+  if (operation !== 'login' || signOutUnconfirmed) return null;
+  if (!admitted(user, env)) return null;
+  return next;
+}
 /** Paths only: no research, opaque handoff tokens or arbitrary query payloads. */
 export function safeReturn(value: unknown): string {
   if (typeof value !== 'string' || value.length > 300 || !value.startsWith('/') || value.startsWith('//')) return '/my';
@@ -103,7 +120,7 @@ export function safeReturn(value: unknown): string {
     const u = new URL(decoded, PARENT_ORIGIN);
     if (u.origin !== PARENT_ORIGIN) return '/my';
     const path = u.pathname;
-    if (['/my', '/my/saved', '/my/projects', '/my/you', '/my/profile-save'].includes(path)) return path;
+    if (['/my', '/my/saved', '/my/projects', '/my/you', '/my/profile-save', '/my/hubs/move'].includes(path)) return path;
     if (/^\/my\/(projects|sessions)\/[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(path)) return path;
   } catch { /* malformed input is not a destination */ }
   return '/my';
@@ -111,6 +128,23 @@ export function safeReturn(value: unknown): string {
 export function captchaState(env: AccountEnv, token: string): 'ready' | 'missing' | 'unconfigured' {
   if (!env.NEXT_PUBLIC_MY_TRUSTHUB_TURNSTILE_SITE_KEY?.trim()) return 'unconfigured';
   return token && token.length <= 4096 ? 'ready' : 'missing';
+}
+
+/** Proposed dual-hub loopback. Not a dashboard approval. */
+export const ASK_QA_SUPABASE_URL = 'https://rhnqsgnxllxuiemqwjwr.supabase.co';
+export const PROPOSED_ASK_QA_LOOPBACK_ORIGIN = 'http://127.0.0.1:3410';
+
+/**
+ * Password sign-in may omit Turnstile only for the explicit ASK_QA loopback pair
+ * when the site key is unset. Production and every other project still fail closed.
+ */
+export function passwordLoginSkipsCaptcha(env: AccountEnv): boolean {
+  if (env.VERCEL_ENV === 'production') return false;
+  if (env.NEXT_PUBLIC_MY_TRUSTHUB_TURNSTILE_SITE_KEY?.trim()) return false;
+  const runtime = accountRuntime(env);
+  if (!runtime) return false;
+  if (runtime.backend !== ASK_QA_SUPABASE_URL) return false;
+  return runtime.origin === PROPOSED_ASK_QA_LOOPBACK_ORIGIN;
 }
 export function recentVerifiedAuthentication(claims: Record<string, unknown> | null, userId: string, now = Date.now()): boolean {
   if (!claims || claims.sub !== userId || !Array.isArray(claims.amr)) return false;

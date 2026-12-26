@@ -16,6 +16,18 @@ import { isMyTrustHubFeatureEnabled } from "@/lib/my-trusthub/feature-flags";
 import { homeWorkspaceGate } from "@/lib/my-trusthub/workspace-gate";
 import { SessionCard } from "@/components/my-trusthub/session-card";
 import { registrationInvitationAvailable } from "@/lib/my-trusthub/account-policy";
+import { MoveSpecialistPortal } from "@/components/my-trusthub/move-specialist-portal";
+import { moveOrigin } from "@/lib/network/move-origin";
+import {
+  accountReturnRuntime,
+  askReturnForRuntime,
+  buildMovePortal,
+  CONTINUE_SESSION_LIMIT,
+  moveWorkspaceHref,
+  SAVED_ENTITY_COUNT_LIMIT,
+  SESSIONS_COUNT_REASON,
+  SESSIONS_DISABLED_REASON,
+} from "@/lib/my-trusthub/specialist-portal";
 
 export default async function MyTrustHubHome() {
   const featureEnabled = isMyTrustHubFeatureEnabled("MY_TRUSTHUB_ENABLED");
@@ -29,6 +41,10 @@ export default async function MyTrustHubHome() {
   if (gate.kind === "redirect") redirect(gate.href);
   const canaryOnly = isMyTrustHubCanaryOnly();
   const registrationAvailable = registrationInvitationAvailable(process.env);
+
+  const runtime = accountReturnRuntime();
+  const askReturn = askReturnForRuntime(process.env.NODE_ENV, process.env.NEXT_PUBLIC_ASK_ORIGIN, runtime);
+  const guestMoveHref = moveWorkspaceHref(moveOrigin(), askReturn, runtime);
 
   if (gate.kind === "lander" || !adapter || !user) {
     return (
@@ -50,6 +66,10 @@ export default async function MyTrustHubHome() {
             <ArrowRight aria-hidden="true" size={18} />
           </Link>
           {registrationAvailable ? <Link className="myth-secondary" href="/my/create-account">Create account</Link> : null}
+          <a className="myth-secondary" href={guestMoveHref}>Continue in My Move</a>
+          <p className="myth-disclosure">
+            My Move is the Move workspace. Guest research stays on this device. This page does not count it.
+          </p>
           <p className="myth-disclosure">
             TrustHub organizes research. It does not approve, rank, or recommend
             your selection.
@@ -60,11 +80,21 @@ export default async function MyTrustHubHome() {
   }
 
   const sessionsEnabled = isMyTrustHubFeatureEnabled("MY_TRUSTHUB_SESSIONS_ENABLED");
-  const [projects, saved, sessions] = await Promise.all([
+  const [projects, saved, sessionRows] = await Promise.all([
     adapter.listProjects(),
     adapter.listSavedEntities(),
-    sessionsEnabled ? adapter.listSavedSessions(5) : Promise.resolve([]),
+    sessionsEnabled ? adapter.listSavedSessions(CONTINUE_SESSION_LIMIT) : Promise.resolve([]),
   ]);
+  const sessions = sessionRows ?? [];
+  const savedCountKnown = saved.length < SAVED_ENTITY_COUNT_LIMIT;
+  const movePortal = buildMovePortal({
+    saved: saved.map((item) => ({ primaryHub: item.primary_hub, removedAt: item.removed_at })),
+    sessions: null,
+    sessionsUnavailableReason: sessionsEnabled ? SESSIONS_COUNT_REASON : SESSIONS_DISABLED_REASON,
+    moveOrigin: moveOrigin(),
+    askReturn,
+    runtime,
+  });
   const activeProjects = projects.filter((project) => project.status === "active");
   const activeSaved = saved.filter((item) => !item.removed_at);
   const unfiled = activeSaved.filter((item) => item.project_ids.length === 0);
@@ -91,6 +121,7 @@ export default async function MyTrustHubHome() {
         Your Saved Research and Projects—kept together privately.
       </PageHeading>
       <section className="myth-grid">
+        <MoveSpecialistPortal portal={movePortal} />
         <article className="myth-panel myth-span-three">
           <div className="myth-panel-heading"><h2>Continue your research</h2><Link href="/my/saved">View Saved Research</Link></div>
           {sessions.length ? sessions.filter((session) => session.status === "active").map((session) => <SessionCard session={session} key={session.saved_session_id} />) : <p className="myth-muted">Saved calculators, worksheets, and comparisons appear here when a supported specialist experience is available.</p>}
@@ -133,7 +164,7 @@ export default async function MyTrustHubHome() {
           <dl className="myth-stats">
             <div>
               <dt><Bookmark aria-hidden="true" />Saved</dt>
-              <dd>{activeSaved.length}</dd>
+              <dd>{savedCountKnown ? activeSaved.length : "Not counted"}</dd>
             </div>
             <div>
               <dt><FolderKanban aria-hidden="true" />Projects</dt>
@@ -150,8 +181,12 @@ export default async function MyTrustHubHome() {
             <h2>Unfiled research</h2>
             <Link href="/my/saved">Review</Link>
           </div>
-          <p className="myth-large-number">{unfiled.length}</p>
-          <p className="myth-muted">Saved records do not need a Project.</p>
+          <p className="myth-large-number">{savedCountKnown ? unfiled.length : "Not counted"}</p>
+          <p className="myth-muted">
+            {savedCountKnown
+              ? "Saved records do not need a Project."
+              : "This page loaded only part of Saved research, so the Saved and unfiled totals are not counted."}
+          </p>
         </article>
         <article className="myth-panel myth-span-three">
           <div className="myth-panel-heading"><h2>Recent activity</h2></div>
@@ -164,7 +199,11 @@ export default async function MyTrustHubHome() {
               <ArrowRight aria-hidden="true" />
             </Link>
           )) : <p className="myth-muted">Activity appears here after you Save research or create a Project.</p>}
-          <p className="myth-muted">This timeline uses supported Saved and Project timestamps only.</p>
+          <p className="myth-muted">
+            {savedCountKnown
+              ? "This timeline uses supported Saved and Project timestamps only."
+              : "This timeline shows the returned page only. It is not a complete count."}
+          </p>
         </article>
       </section>
     </MyTrustHubShell>

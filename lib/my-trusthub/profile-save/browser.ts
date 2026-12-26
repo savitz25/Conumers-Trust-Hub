@@ -4,7 +4,8 @@
 import { randomBytes } from 'node:crypto';
 import { PRIVATE_HEADERS } from './http.ts';
 import { RuntimeError, trustedRegistry, type ParentProfileSaveRuntime } from './runtime.ts';
-import { isGuestStageInput, manifestDigest, profileReturnDestination,
+import { profileSaveDiagnostic, retryBusyRead } from './source-read-retry.ts';
+import { isGuestStageInput, manifestDigest, profileReturnDestination, STAGING_TTL_MS,
   type GuestStageInput, type ItemReceipt, type TrustedOriginRegistry } from '../contracts/v2-3-profile-transfer.ts';
 export const PROFILE_CONFIRM_PATH = '/my/profile-save';
 const COOKIE = 'mth_parent_profile_confirmation';
@@ -55,6 +56,9 @@ export interface BrowserBindings {
    * untouched. Anything else throws. Absent means Unsave changes nothing. */
   unsave?(request:Request,confirmation:Confirmation,parent:BrowserParent):Promise<'removed'|'not_saved'|'in_project'>;
   now():number;
+  /** Test seam. Production waits the real backoff and adds a short jitter. */
+  sleep?(ms:number):Promise<void>;
+  jitterMs?(attempt:number):number;
 }
 // Native form navigations under no-referrer send Origin:null. Preserve the exact
 // same-origin POST check while still suppressing referrers to other origins.
@@ -78,7 +82,11 @@ const hubLabel=(hub:string)=>HUB_LABEL[hub]??'TrustHub';
 const SLUG_WORDS:Record<string,string>={inc:'Inc',llc:'LLC',ltd:'Ltd',co:'Co',corp:'Corp',usa:'USA'};
 function humanizeSlug(slug:string){return slug.split('-').filter(Boolean).map(w=>SLUG_WORDS[w]??w.charAt(0).toUpperCase()+w.slice(1)).join(' ');}
 function identityLabel(nativeId:string){const m=/^([a-z]+)-(.+)$/i.exec(nativeId);return m?`${m[1].toUpperCase()} ${m[2]}`:nativeId;}
-const unavailable=()=>html('<p class="eyebrow">My TrustHub</p><h1>Save is unavailable right now</h1><p class="lead">Nothing changed. Your device copy of this research is unchanged.</p><p>Return to the profile and try again in a moment.</p><div class="actions"><a class="btn secondary" href="/my">Open My TrustHub</a></div>',503,'Save is unavailable');
+function unavailable(retry?:{continuationRef:string;intent:DirectIntent|null}){
+  const again=retry?`<form method="post" action="${PROFILE_CONFIRM_PATH}"><input type="hidden" name="continuationRef" value="${escape(retry.continuationRef)}">${retry.intent?`<input type="hidden" name="intent" value="${escape(retry.intent)}">`:''}<div class="actions"><button class="btn accent" type="submit">Try again</button> <a class="btn secondary" href="/my">Open My TrustHub</a></div></form>`
+    :'<div class="actions"><a class="btn secondary" href="/my">Open My TrustHub</a></div>';
+  return html(`<p class="eyebrow">My TrustHub</p><h1>Save is unavailable right now</h1><p class="lead">Nothing changed. Your device copy of this research is unchanged.</p><p>Return to the profile and try again in a moment.</p>${again}`,503,'Save is unavailable');
+}
 const same=(a:BrowserParent|null,b:BrowserParent)=>a?.subject===b.subject&&a.session===b.session;
 async function form(request:Request){
   if(request.headers.get('content-type')?.split(';')[0]!=='application/x-www-form-urlencoded')throw new RuntimeError('invalid');
@@ -105,6 +113,7 @@ export async function handleProfileConfirmation(request:Request,b:BrowserBinding
     }
     return html('<p class="eyebrow">My TrustHub</p><h1>Invalid request</h1><p>Start again from the profile you want to keep.</p>',400,'Invalid request');
   }
+  let sameContinuation:{continuationRef:string;intent:DirectIntent|null}|null=null;
   try{
     const posted=request.method==='POST'?await form(request):null;
     if(request.method!=='GET'&&request.method!=='POST')return html('<p class="eyebrow">My TrustHub</p><h1>Method not allowed</h1>',405,'Method not allowed');
@@ -112,8 +121,22 @@ export async function handleProfileConfirmation(request:Request,b:BrowserBinding
       const keys=[...posted.keys()],intent=posted.get('intent');
       if(keys.length>2||new Set(keys).size!==keys.length||keys.some(k=>k!=='continuationRef'&&k!=='intent')||
         !valid(posted.get('continuationRef'))||(intent!==null&&!(DIRECT_INTENTS as readonly string[]).includes(intent)))throw new RuntimeError('invalid');
+      const continuationRef=posted.get('continuationRef')!;
+      sameContinuation={continuationRef,intent:intent===null?null:intent as DirectIntent};
       // Source port verifies actual hub/channel/browser proof, not just this POST.
-      const source=await b.source(request,posted.get('continuationRef')!);
+      // A busy read is retried here only. Commit and acknowledgement are later and are not retried.
+      let source:SourceSnapshot|null;
+      try{
+        source=await retryBusyRead(()=>b.source(request,continuationRef),{
+          sleep:b.sleep??(ms=>new Promise(resolve=>setTimeout(resolve,ms))),
+          jitter:b.jitterMs??(()=>Math.floor(Math.random()*100)),
+          now:()=>b.now(),
+          deadline:b.now()+STAGING_TTL_MS,
+        });
+      }catch(error){
+        profileSaveDiagnostic(request,'source',error);
+        return unavailable(sameContinuation);
+      }
       if(!source||source.continuationRef!==posted.get('continuationRef')||!valid(source.transferRef)||
         !valid(source.browserProof)||!valid(source.requestPrefix)||!isGuestStageInput(source.manifest)||source.manifestDigest!==manifestDigest(source.manifest)||
         source.expiresAt<=b.now()||source.expiresAt>b.now()+600000||
@@ -248,5 +271,5 @@ export async function handleProfileConfirmation(request:Request,b:BrowserBinding
 <form method="post" action="${PROFILE_CONFIRM_PATH}"><input type="hidden" name="csrf" value="${c.csrf}"><label class="check"><input type="checkbox" name="confirm" value="yes" required> <span>Save these selected profiles to this account</span></label><label class="field"><span>Project (optional)</span><select name="project"><option value="">No Project</option>${projects.map(p=>`<option value="${p.ref}">${escape(p.label.slice(0,100))}</option>`).join('')}</select></label><div class="actions"><button class="btn accent" type="submit">Confirm Save</button>${task.kind==='profile'?`<a class="btn secondary" href="${escape(profileReturnDestination(task,b.registry)??'/my')}">Not now</a>`:''}</div></form>
 <p class="note">Profile identities only. Notes and tools stay on this device on ${escape(sourceLabel)}. Save does not start a Watch.</p>`);
     });
-  }catch{return unavailable();}
+  }catch(error){profileSaveDiagnostic(request,'confirmation',error);return unavailable(sameContinuation??undefined);}
 }
