@@ -5,6 +5,7 @@
  * Production issuance uses verifiedParent and does not sign with that key.
  */
 import { verifiedParent } from "./profile-save/verified-parent.ts";
+import { mintProductionSpecialistAssertion, productionLinkingStatus } from "./specialist-identity-production.ts";
 import { createSyntheticIdentityStore, fixtureSessionVerifier } from "./specialist-identity-bridge.ts";
 import {
   CONTINUE_ASSERTION_PURPOSE,
@@ -41,8 +42,8 @@ export function resetSyntheticAskIdentity() {
 
 /**
  * Production specialist issuance. A central session must pass verifiedParent.
- * This repository has no production signing key, so a verified parent still
- * does not receive a synthetic signature.
+ * A missing linking flag or Ed25519 signing key fails closed. The synthetic
+ * test key is never used on this path.
  */
 export async function issueAuthenticatedSpecialistAssertion(
   request: Request,
@@ -52,10 +53,27 @@ export async function issueAuthenticatedSpecialistAssertion(
 ): Promise<EndpointResult> {
   const parent = await verifiedParent(request, env, auth, authority);
   if (!parent) return { status: 401, body: { ok: false, reason: "parent_session_required" } };
-  return {
-    status: 404,
-    body: { ok: false, reason: "production_signing_key_not_configured", centralSubject: parent.subject },
-  };
+  if (syntheticIdentityRuntimeAllowed(env)) {
+    return { status: 404, body: { ok: false, reason: "synthetic_disabled" } };
+  }
+  const gate = productionLinkingStatus(env);
+  if (!gate.ok) return { status: gate.status, body: { ok: false, reason: gate.reason } };
+  const payload = await request.json().catch(() => null);
+  const body = payload && typeof payload === "object" ? payload as Record<string, unknown> : {};
+  const nonceCookie = typeof body.nonceCookie === "string" ? body.nonceCookie : "";
+  const now = typeof body.now === "number" && Number.isInteger(body.now) ? body.now : Date.now();
+  const centralExp = typeof body.centralSessionExpiresAt === "number" && Number.isInteger(body.centralSessionExpiresAt)
+    ? body.centralSessionExpiresAt
+    : now + 60 * 60 * 1000;
+  const email = parent.label.includes("@") ? parent.label : "";
+  return mintProductionSpecialistAssertion({
+    subject: parent.subject,
+    email,
+    emailVerified: email.includes("@"),
+    nonceCookie,
+    now,
+    centralExp,
+  }, gate.privatePkcs8);
 }
 
 export function postSpecialistContinuation(
