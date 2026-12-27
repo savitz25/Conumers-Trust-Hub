@@ -114,7 +114,7 @@ test("synthetic mode off fails closed when the linking flag or signing key is mi
   let called = 0;
   const authenticate = async () => {
     called += 1;
-    return { subject: A, email: "person@example.com", emailVerified: true };
+    return { subject: A, email: "person@example.com", emailVerified: true, sessionExpiresAt: NOW + 60_000 };
   };
   const missingFlag = await openProductionContinuation(request(), {
     MY_TRUSTHUB_ENABLED: "true",
@@ -141,4 +141,91 @@ test("the continuation route keeps synthetic signing behind the local-test flag"
   const productionAt = source.indexOf("openProductionContinuation");
   assert.ok(syntheticAt >= 0 && syntheticKeyAt > syntheticAt && productionAt > syntheticKeyAt);
   assert.equal(source.includes("specialist-identity-test-only-key"), false);
+  assert.equal(source.includes("getClaims"), true);
+  assert.equal(source.includes("sessionExpiresAt"), true);
+  assert.equal(source.includes("centralSessionExpiresAt"), false);
+  assert.equal(source.includes("body.now"), false);
+  const production = readFileSync(new URL("./specialist-identity-production.ts", import.meta.url), "utf8");
+  assert.equal(production.includes("centralSessionExpiresAt"), false);
+  assert.equal(production.includes("body.now"), false);
+  const endpoint = readFileSync(new URL("./specialist-identity-endpoint.ts", import.meta.url), "utf8");
+  const issue = endpoint.slice(
+    endpoint.indexOf("export async function issueAuthenticatedSpecialistAssertion"),
+    endpoint.indexOf("export function postSpecialistContinuation"),
+  );
+  assert.equal(issue.includes("centralSessionExpiresAt"), false);
+  assert.equal(issue.includes("body.now"), false);
+  assert.equal(issue.includes("getClaims"), true);
+});
+
+test("a client-supplied future now and centralSessionExpiresAt cannot extend an assertion", async () => {
+  const pair = keys();
+  const env = { ...baseEnv, MTH_SPECIALIST_IDENTITY_SIGNING_KEY: pair.privatePkcs8 };
+  const serverNow = 1_800_000_000_000;
+  const sessionExpiresAt = serverNow + 10_000;
+  const clientNow = serverNow + 10 * 365 * 24 * 60 * 60 * 1000;
+  const clientSession = clientNow + 48 * 60 * 60 * 1000;
+  const parent = {
+    subject: A,
+    email: "person@example.com",
+    emailVerified: true,
+    sessionExpiresAt,
+  };
+  const minted = await openProductionContinuation(new Request(`${ASK_PREVIEW}/api/specialist-identity/continuation`, {
+    method: "POST",
+    body: JSON.stringify({ nonceCookie: "cookie-value", now: clientNow, centralSessionExpiresAt: clientSession }),
+  }), env, async () => parent, { now: () => serverNow });
+  assert.equal(minted.status, 200);
+  const claims = JSON.parse(String(minted.body.assertion)) as { iat: number; exp: number; centralExp: number };
+  assert.equal(claims.iat, serverNow);
+  assert.equal(claims.centralExp, sessionExpiresAt);
+  assert.equal(claims.exp, sessionExpiresAt);
+  assert.notEqual(claims.iat, clientNow);
+  assert.notEqual(claims.centralExp, clientSession);
+  const longSession = await openProductionContinuation(new Request(`${ASK_PREVIEW}/api/specialist-identity/continuation`, {
+    method: "POST",
+    body: JSON.stringify({ nonceCookie: "cookie-value", now: clientNow, centralSessionExpiresAt: clientSession }),
+  }), env, async () => ({ ...parent, sessionExpiresAt: serverNow + 60 * 60 * 1000 }), { now: () => serverNow });
+  const longClaims = JSON.parse(String(longSession.body.assertion)) as { iat: number; exp: number; centralExp: number };
+  assert.equal(longClaims.iat, serverNow);
+  assert.equal(longClaims.exp, serverNow + 60_000);
+  assert.equal(longClaims.centralExp, serverNow + 60 * 60 * 1000);
+  const expired = await openProductionContinuation(new Request(`${ASK_PREVIEW}/api/specialist-identity/continuation`, {
+    method: "POST",
+    body: JSON.stringify({ nonceCookie: "cookie-value", now: clientNow, centralSessionExpiresAt: clientSession }),
+  }), env, async () => ({ ...parent, sessionExpiresAt: serverNow - 1 }), { now: () => serverNow });
+  assert.equal(expired.status, 401);
+  assert.equal(expired.body.reason, "parent_session_required");
+  const missing = await openProductionContinuation(new Request(`${ASK_PREVIEW}/api/specialist-identity/continuation`, {
+    method: "POST",
+    body: JSON.stringify({ nonceCookie: "cookie-value", now: clientNow, centralSessionExpiresAt: clientSession }),
+  }), env, async () => ({ subject: A, email: "person@example.com", emailVerified: true, sessionExpiresAt: Number.NaN }), { now: () => serverNow });
+  assert.equal(missing.status, 401);
+  const sessionExpSeconds = Math.floor(Date.now() / 1000) + 15;
+  const before = Date.now();
+  const issued = await issueAuthenticatedSpecialistAssertion(new Request(`${ASK_PREVIEW}/api/specialist-identity/continuation`, {
+    method: "POST",
+    body: JSON.stringify({ nonceCookie: "cookie-value", now: clientNow, centralSessionExpiresAt: clientSession }),
+  }), env, {
+    getUser: async () => ({ data: { user: { id: A, email_confirmed_at: "2026-09-01", email: "person@example.com" } }, error: null }),
+    getClaims: async () => ({
+      data: {
+        claims: {
+          sub: A,
+          session_id: SESSION,
+          exp: sessionExpSeconds,
+          iss: `https://${ISOLATED_PROJECT}.supabase.co/auth/v1`,
+        },
+      },
+      error: null,
+    }),
+  }, authority);
+  const after = Date.now();
+  assert.equal(issued.status, 200);
+  const issuedClaims = JSON.parse(String(issued.body.assertion)) as { iat: number; exp: number; centralExp: number };
+  assert.ok(issuedClaims.iat >= before && issuedClaims.iat <= after);
+  assert.equal(issuedClaims.centralExp, sessionExpSeconds * 1000);
+  assert.equal(issuedClaims.exp, issuedClaims.centralExp);
+  assert.notEqual(issuedClaims.iat, clientNow);
+  assert.notEqual(issuedClaims.centralExp, clientSession);
 });

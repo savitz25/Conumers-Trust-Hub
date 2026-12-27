@@ -26,11 +26,22 @@ export async function POST(request: Request) {
       if (!client) return null;
       const user = await client.auth.getUser();
       if (user.error || !user.data.user?.id) return null;
+      let exp: unknown;
+      try {
+        const verified = await client.auth.getClaims();
+        exp = verified.data?.claims?.exp;
+      } catch {
+        return null;
+      }
+      if (typeof exp !== "number" || !Number.isInteger(exp)) return null;
+      const sessionExpiresAt = exp * 1000;
+      if (!(sessionExpiresAt > Date.now())) return null;
       const email = user.data.user.email ?? "";
       return {
         subject: user.data.user.id,
         email,
         emailVerified: Boolean(user.data.user.email_confirmed_at) && email.includes("@") && !email.includes(" "),
+        sessionExpiresAt,
       };
     });
     return NextResponse.json(result.body, { status: result.status, headers: NO_STORE });

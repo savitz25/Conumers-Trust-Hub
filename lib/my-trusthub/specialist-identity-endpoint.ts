@@ -50,6 +50,7 @@ export async function issueAuthenticatedSpecialistAssertion(
   env: ParentEnv,
   auth: ParentAuth,
   authority: ParentAuthority,
+  clock?: { now: () => number },
 ): Promise<EndpointResult> {
   const parent = await verifiedParent(request, env, auth, authority);
   if (!parent) return { status: 401, body: { ok: false, reason: "parent_session_required" } };
@@ -58,13 +59,19 @@ export async function issueAuthenticatedSpecialistAssertion(
   }
   const gate = productionLinkingStatus(env);
   if (!gate.ok) return { status: gate.status, body: { ok: false, reason: gate.reason } };
+  const now = clock?.now() ?? Date.now();
+  const verified = await auth.getClaims();
+  const exp = verified.data?.claims?.exp;
+  if (verified.error || typeof exp !== "number" || !Number.isInteger(exp)) {
+    return { status: 401, body: { ok: false, reason: "parent_session_required" } };
+  }
+  const centralExp = exp * 1000;
+  if (!(centralExp > now)) {
+    return { status: 401, body: { ok: false, reason: "parent_session_required" } };
+  }
   const payload = await request.json().catch(() => null);
   const body = payload && typeof payload === "object" ? payload as Record<string, unknown> : {};
   const nonceCookie = typeof body.nonceCookie === "string" ? body.nonceCookie : "";
-  const now = typeof body.now === "number" && Number.isInteger(body.now) ? body.now : Date.now();
-  const centralExp = typeof body.centralSessionExpiresAt === "number" && Number.isInteger(body.centralSessionExpiresAt)
-    ? body.centralSessionExpiresAt
-    : now + 60 * 60 * 1000;
   const email = parent.label.includes("@") ? parent.label : "";
   return mintProductionSpecialistAssertion({
     subject: parent.subject,

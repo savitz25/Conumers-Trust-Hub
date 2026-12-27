@@ -16,7 +16,6 @@ export const PRODUCTION_MOVE_AUDIENCE = "https://www.movetrusthub.com";
 const CONTRACT = "mth-specialist-identity/1";
 const KEY_ID = "mth-specialist-identity/1";
 const MAX_ASSERTION_TTL_MS = 60_000;
-const MAX_CENTRAL_SESSION_MS = 24 * 60 * 60 * 1000;
 
 type EndpointResult = { status: number; body: Record<string, unknown> };
 
@@ -24,7 +23,12 @@ export type ProductionParent = {
   subject: string;
   email: string;
   emailVerified: boolean;
+  /** Verified Ask session expiry in milliseconds. Not a request-body field. */
+  sessionExpiresAt: number;
 };
+
+/** Test-only clock. The HTTP route does not pass this and does not read it from JSON. */
+export type SpecialistMintClock = { now: () => number };
 
 export function productionLinkingStatus(
   env: Record<string, string | undefined>,
@@ -59,7 +63,11 @@ export function mintProductionSpecialistAssertion(
   if (!Number.isInteger(input.now) || !Number.isInteger(input.centralExp)) {
     return { status: 400, body: { ok: false, reason: "claims_rejected" } };
   }
-  if (!(input.centralExp > input.now) || input.centralExp - input.now > MAX_CENTRAL_SESSION_MS) {
+  if (!(input.centralExp > input.now)) {
+    return { status: 400, body: { ok: false, reason: "claims_rejected" } };
+  }
+  const exp = Math.min(input.now + MAX_ASSERTION_TTL_MS, input.centralExp);
+  if (!(exp > input.now)) {
     return { status: 400, body: { ok: false, reason: "claims_rejected" } };
   }
   const claims = {
@@ -68,7 +76,7 @@ export function mintProductionSpecialistAssertion(
     contract: CONTRACT,
     email: input.email,
     emailVerified: true as const,
-    exp: input.now + MAX_ASSERTION_TTL_MS,
+    exp,
     iat: input.now,
     iss: PRODUCTION_ASK_ISSUER,
     jti: input.jti ?? randomUUID(),
@@ -97,18 +105,20 @@ export async function openProductionContinuation(
   request: Request,
   env: Record<string, string | undefined>,
   authenticate: () => Promise<ProductionParent | null>,
+  clock?: SpecialistMintClock,
 ): Promise<EndpointResult> {
   const gate = productionLinkingStatus(env);
   if (!gate.ok) return { status: gate.status, body: { ok: false, reason: gate.reason } };
   const parent = await authenticate();
   if (!parent?.subject) return { status: 401, body: { ok: false, reason: "parent_session_required" } };
+  const now = clock?.now() ?? Date.now();
+  const centralExp = parent.sessionExpiresAt;
+  if (!Number.isInteger(centralExp) || !(centralExp > now)) {
+    return { status: 401, body: { ok: false, reason: "parent_session_required" } };
+  }
   const payload = await request.json().catch(() => null);
   const body = payload && typeof payload === "object" ? payload as Record<string, unknown> : {};
   const nonceCookie = typeof body.nonceCookie === "string" ? body.nonceCookie : "";
-  const now = typeof body.now === "number" && Number.isInteger(body.now) ? body.now : Date.now();
-  const centralExp = typeof body.centralSessionExpiresAt === "number" && Number.isInteger(body.centralSessionExpiresAt)
-    ? body.centralSessionExpiresAt
-    : now + 60 * 60 * 1000;
   return mintProductionSpecialistAssertion({
     subject: parent.subject,
     email: parent.email,
