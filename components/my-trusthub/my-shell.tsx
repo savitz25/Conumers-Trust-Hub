@@ -6,7 +6,9 @@ import {
   FolderKanban,
   Home,
   Radar,
+  Shield,
   ShieldCheck,
+  Truck,
   UserRound,
 } from "lucide-react";
 import { signOutAction } from "@/app/my/actions";
@@ -53,6 +55,8 @@ export function MyTrustHubShell({
                 {label}
               </Link>
             ))}
+            <a href="https://www.movetrusthub.com/my-move">My Move</a>
+            <a href="https://www.insurancetrusthub.com/my-insurance">My Insurance</a>
           </nav>
           <form action={signOutAction} className="myth-account">
             <span title={email}>{email}</span>
@@ -72,6 +76,14 @@ export function MyTrustHubShell({
             {label}
           </Link>
         ))}
+        <a href="https://www.movetrusthub.com/my-move">
+          <Truck aria-hidden="true" size={19} />
+          My Move
+        </a>
+        <a href="https://www.insurancetrusthub.com/my-insurance">
+          <Shield aria-hidden="true" size={19} />
+          My Insurance
+        </a>
       </nav>
     </div>
   );
