@@ -5,7 +5,7 @@
  * Production issuance uses verifiedParent and does not sign with that key.
  */
 import { verifiedParent } from "./profile-save/verified-parent.ts";
-import { mintProductionSpecialistAssertion, productionLinkingStatus } from "./specialist-identity-production.ts";
+import { mintProductionSpecialistAssertion, productionLinkingStatus, resolveContinuationHub } from "./specialist-identity-production.ts";
 import { createSyntheticIdentityStore, fixtureSessionVerifier } from "./specialist-identity-bridge.ts";
 import {
   CONTINUE_ASSERTION_PURPOSE,
@@ -71,6 +71,8 @@ export async function issueAuthenticatedSpecialistAssertion(
   }
   const payload = await request.json().catch(() => null);
   const body = payload && typeof payload === "object" ? payload as Record<string, unknown> : {};
+  const hub = resolveContinuationHub(body, env);
+  if (!hub.ok) return { status: hub.status, body: { ok: false, reason: hub.reason } };
   const nonceCookie = typeof body.nonceCookie === "string" ? body.nonceCookie : "";
   const email = parent.label.includes("@") ? parent.label : "";
   return mintProductionSpecialistAssertion({
@@ -80,6 +82,7 @@ export async function issueAuthenticatedSpecialistAssertion(
     nonceCookie,
     now,
     centralExp,
+    ...(hub.hub === "insurance" ? { hub: "insurance" as const } : {}),
   }, gate.privatePkcs8);
 }
 
