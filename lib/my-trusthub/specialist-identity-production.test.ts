@@ -7,7 +7,9 @@ import { ASK_PREVIEW, ISOLATED_PROJECT, MOVE_PREVIEW } from "./profile-save/isol
 import { issueAuthenticatedSpecialistAssertion } from "./specialist-identity-endpoint.ts";
 import {
   PRODUCTION_ASK_ISSUER,
+  PRODUCTION_INSURANCE_AUDIENCE,
   PRODUCTION_MOVE_AUDIENCE,
+  mintProductionSpecialistAssertion,
   openProductionContinuation,
   productionLinkingStatus,
 } from "./specialist-identity-production.ts";
@@ -228,4 +230,149 @@ test("a client-supplied future now and centralSessionExpiresAt cannot extend an 
   assert.equal(issuedClaims.exp, issuedClaims.centralExp);
   assert.notEqual(issuedClaims.iat, clientNow);
   assert.notEqual(issuedClaims.centralExp, clientSession);
+});
+
+const CLAIM_KEYS = [
+  "aud", "centralExp", "contract", "email", "emailVerified", "exp", "iat", "iss", "jti",
+  "keyId", "nonceHash", "purpose", "sub", "unlink",
+];
+
+function continuationRequest(extra: Record<string, unknown> = {}) {
+  return new Request(`${ASK_PREVIEW}/api/specialist-identity/continuation`, {
+    method: "POST",
+    body: JSON.stringify({ nonceCookie: "cookie-value", ...extra }),
+  });
+}
+
+function parentAt(sessionExpiresAt: number) {
+  return { subject: A, email: "person@example.com", emailVerified: true, sessionExpiresAt };
+}
+
+test("a missing hub and an explicit move hub stay the live Move assertion", async () => {
+  const pair = keys();
+  const env = { ...baseEnv, MTH_SPECIALIST_IDENTITY_SIGNING_KEY: pair.privatePkcs8 };
+  const clock = { now: () => NOW };
+  const sessionExpiresAt = NOW + 60 * 60 * 1000;
+  const missing = await openProductionContinuation(continuationRequest(), env, async () => parentAt(sessionExpiresAt), clock);
+  const explicit = await openProductionContinuation(
+    continuationRequest({ hub: "move" }),
+    { ...env, ASK_INSURANCE_HANDOFF_ENABLED: "false" },
+    async () => parentAt(sessionExpiresAt),
+    clock,
+  );
+  assert.equal(missing.status, 200);
+  assert.equal(explicit.status, 200);
+  const missingClaims = JSON.parse(String(missing.body.assertion)) as Record<string, unknown>;
+  const explicitClaims = JSON.parse(String(explicit.body.assertion)) as Record<string, unknown>;
+  assert.deepEqual(Object.keys(missingClaims), CLAIM_KEYS);
+  assert.equal(missingClaims.aud, PRODUCTION_MOVE_AUDIENCE);
+  assert.equal(missingClaims.purpose, "move.workspace:continue");
+  assert.equal(missingClaims.iss, PRODUCTION_ASK_ISSUER);
+  assert.equal(missingClaims.iat, NOW);
+  assert.equal(missingClaims.centralExp, sessionExpiresAt);
+  assert.equal(missingClaims.exp, NOW + 60_000);
+  const { jti: missingJti, ...missingRest } = missingClaims;
+  const { jti: explicitJti, ...explicitRest } = explicitClaims;
+  assert.deepEqual(missingRest, explicitRest);
+  assert.notEqual(missingJti, explicitJti);
+  const fixed = {
+    subject: A,
+    email: "person@example.com",
+    emailVerified: true,
+    nonceCookie: "cookie-value",
+    now: NOW,
+    centralExp: NOW + 60_000,
+    jti: "fixed-jti",
+  };
+  const omitted = mintProductionSpecialistAssertion(fixed, pair.privatePkcs8);
+  const moveHub = mintProductionSpecialistAssertion({ ...fixed, hub: "move" }, pair.privatePkcs8);
+  assert.equal(omitted.status, 200);
+  assert.equal(omitted.body.assertion, moveHub.body.assertion);
+  assert.equal(omitted.body.signature, moveHub.body.signature);
+});
+
+test("hub insurance signs the insurance audience with the same key and claim order", async () => {
+  const pair = keys();
+  const env = {
+    ...baseEnv,
+    MTH_SPECIALIST_IDENTITY_SIGNING_KEY: pair.privatePkcs8,
+    ASK_INSURANCE_HANDOFF_ENABLED: "true",
+  };
+  const sessionExpiresAt = NOW + 10 * 60 * 1000;
+  const minted = await openProductionContinuation(
+    continuationRequest({ hub: "insurance" }),
+    env,
+    async () => parentAt(sessionExpiresAt),
+    { now: () => NOW },
+  );
+  assert.equal(minted.status, 200);
+  const assertion = String(minted.body.assertion);
+  const claims = JSON.parse(assertion) as Record<string, unknown>;
+  assert.deepEqual(Object.keys(claims), CLAIM_KEYS);
+  assert.equal(claims.aud, PRODUCTION_INSURANCE_AUDIENCE);
+  assert.equal(claims.purpose, "insurance.workspace:continue");
+  assert.equal(claims.iss, PRODUCTION_ASK_ISSUER);
+  assert.equal(claims.iat, NOW);
+  assert.equal(claims.exp, NOW + 60_000);
+  assert.equal(claims.centralExp, sessionExpiresAt);
+  assert.equal(claims.sub, A);
+  assert.equal(claims.unlink, false);
+  const key = createPublicKey({ key: Buffer.from(pair.publicSpki, "base64"), format: "der", type: "spki" });
+  assert.equal(verify(null, Buffer.from(assertion), key, Buffer.from(String(minted.body.signature), "base64")), true);
+});
+
+test("insurance handoff stays disabled unless its flag is exactly true, and Move still mints", async () => {
+  const pair = keys();
+  const env = { ...baseEnv, MTH_SPECIALIST_IDENTITY_SIGNING_KEY: pair.privatePkcs8 };
+  const clock = { now: () => NOW };
+  const parent = async () => parentAt(NOW + 60_000);
+  for (const flag of [undefined, "false", "TRUE", " true"] as const) {
+    const flagged = flag === undefined ? env : { ...env, ASK_INSURANCE_HANDOFF_ENABLED: flag };
+    const denied = await openProductionContinuation(continuationRequest({ hub: "insurance" }), flagged, parent, clock);
+    assert.equal(denied.status, 404);
+    assert.equal(denied.body.reason, "linking_disabled");
+    assert.equal(denied.body.assertion, undefined);
+  }
+  const move = await openProductionContinuation(continuationRequest(), env, parent, clock);
+  assert.equal(move.status, 200);
+  const claims = JSON.parse(String(move.body.assertion)) as { aud: string; purpose: string };
+  assert.equal(claims.aud, PRODUCTION_MOVE_AUDIENCE);
+  assert.equal(claims.purpose, "move.workspace:continue");
+});
+
+test("an unknown hub is rejected and does not mint", async () => {
+  const pair = keys();
+  const env = {
+    ...baseEnv,
+    MTH_SPECIALIST_IDENTITY_SIGNING_KEY: pair.privatePkcs8,
+    ASK_INSURANCE_HANDOFF_ENABLED: "true",
+  };
+  const clock = { now: () => NOW };
+  for (const hub of ["lender", "senior", "", "Move", "Insurance", null]) {
+    const rejected = await openProductionContinuation(
+      continuationRequest({ hub }),
+      env,
+      async () => parentAt(NOW + 60_000),
+      clock,
+    );
+    assert.equal(rejected.status, 400, `hub ${String(hub)}`);
+    assert.equal(rejected.body.reason, "claims_rejected");
+    assert.equal(rejected.body.assertion, undefined);
+  }
+});
+
+test("ask revoke stays the synthetic Move path", () => {
+  const revoke = readFileSync(new URL("../../app/api/specialist-identity/revoke/route.ts", import.meta.url), "utf8");
+  const endpoint = readFileSync(new URL("./specialist-identity-endpoint.ts", import.meta.url), "utf8");
+  const revokeFn = endpoint.slice(
+    endpoint.indexOf("export function postSpecialistRevoke"),
+    endpoint.indexOf("function disabled"),
+  );
+  assert.match(revoke, /VERCEL_ENV === "production"/);
+  assert.match(revoke, /synthetic_disabled/);
+  assert.equal(revoke.includes("ASK_INSURANCE_HANDOFF_ENABLED"), false);
+  assert.equal(revoke.includes("insurancetrusthub.com"), false);
+  assert.equal(revokeFn.includes("insurancetrusthub.com"), false);
+  assert.equal(revokeFn.includes("REVOKE_ASSERTION_PURPOSE"), true);
+  assert.equal(revokeFn.includes("SYNTHETIC_MOVE_AUDIENCE"), true);
 });
