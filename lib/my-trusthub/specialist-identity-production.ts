@@ -8,23 +8,38 @@
  * MY_TRUSTHUB_ENABLED
  * MY_TRUSTHUB_SPECIALIST_HANDOFF_ENABLED
  * ASK_INSURANCE_HANDOFF_ENABLED
+ * ASK_LENDER_HANDOFF_ENABLED
  * MTH_SPECIALIST_IDENTITY_SIGNING_KEY
  *
- * A missing hub stays Move. Insurance also needs ASK_INSURANCE_HANDOFF_ENABLED
- * exactly "true". Both audiences use the same signing key. Revoke is unchanged.
+ * A missing hub stays Move. Insurance needs ASK_INSURANCE_HANDOFF_ENABLED
+ * exactly "true". Lender needs ASK_LENDER_HANDOFF_ENABLED exactly "true".
+ * All three audiences use the same signing key. Revoke is unchanged.
  */
 import { createHash, createPrivateKey, randomUUID, sign } from "node:crypto";
 
 export const PRODUCTION_ASK_ISSUER = "https://www.asktrusthub.com";
 export const PRODUCTION_MOVE_AUDIENCE = "https://www.movetrusthub.com";
 export const PRODUCTION_INSURANCE_AUDIENCE = "https://www.insurancetrusthub.com";
+export const PRODUCTION_LENDER_AUDIENCE = "https://www.lendertrusthub.com";
 const CONTRACT = "mth-specialist-identity/1";
 const KEY_ID = "mth-specialist-identity/1";
 const MAX_ASSERTION_TTL_MS = 60_000;
 const MOVE_CONTINUE_PURPOSE = "move.workspace:continue";
 const INSURANCE_CONTINUE_PURPOSE = "insurance.workspace:continue";
+const LENDER_CONTINUE_PURPOSE = "lender.workspace:continue";
 
-export type ContinuationHub = "move" | "insurance";
+export type ContinuationHub = "move" | "insurance" | "lender";
+
+const CONTINUE_AUDIENCE: Record<ContinuationHub, string> = {
+  move: PRODUCTION_MOVE_AUDIENCE,
+  insurance: PRODUCTION_INSURANCE_AUDIENCE,
+  lender: PRODUCTION_LENDER_AUDIENCE,
+};
+const CONTINUE_PURPOSE: Record<ContinuationHub, string> = {
+  move: MOVE_CONTINUE_PURPOSE,
+  insurance: INSURANCE_CONTINUE_PURPOSE,
+  lender: LENDER_CONTINUE_PURPOSE,
+};
 
 type EndpointResult = { status: number; body: Record<string, unknown> };
 
@@ -81,9 +96,9 @@ export function mintProductionSpecialistAssertion(
   if (!(exp > input.now)) {
     return { status: 400, body: { ok: false, reason: "claims_rejected" } };
   }
-  const insurance = input.hub === "insurance";
+  const hub = input.hub ?? "move";
   const claims = {
-    aud: insurance ? PRODUCTION_INSURANCE_AUDIENCE : PRODUCTION_MOVE_AUDIENCE,
+    aud: CONTINUE_AUDIENCE[hub],
     centralExp: input.centralExp,
     contract: CONTRACT,
     email: input.email,
@@ -94,7 +109,7 @@ export function mintProductionSpecialistAssertion(
     jti: input.jti ?? randomUUID(),
     keyId: KEY_ID,
     nonceHash: createHash("sha256").update(input.nonceCookie).digest("hex"),
-    purpose: insurance ? INSURANCE_CONTINUE_PURPOSE : MOVE_CONTINUE_PURPOSE,
+    purpose: CONTINUE_PURPOSE[hub],
     sub: input.subject,
     unlink: false as const,
   };
@@ -140,13 +155,13 @@ export async function openProductionContinuation(
     nonceCookie,
     now,
     centralExp,
-    ...(hub.hub === "insurance" ? { hub: "insurance" as const } : {}),
+    ...(hub.hub === "move" ? {} : { hub: hub.hub }),
   }, gate.privatePkcs8);
 }
 
 /**
- * Missing hub is Move. Only the exact strings "move" and "insurance" are
- * accepted. Insurance stays dark unless its own flag is exactly "true".
+ * Missing hub is Move. Only "move", "insurance", and "lender" are accepted.
+ * Insurance and Lender each stay dark unless their own flag is exactly "true".
  */
 export function resolveContinuationHub(
   body: Record<string, unknown>,
@@ -156,6 +171,10 @@ export function resolveContinuationHub(
   if (body.hub === "move") return { ok: true, hub: "move" };
   if (body.hub === "insurance") {
     if (env.ASK_INSURANCE_HANDOFF_ENABLED === "true") return { ok: true, hub: "insurance" };
+    return { ok: false, status: 404, reason: "linking_disabled" };
+  }
+  if (body.hub === "lender") {
+    if (env.ASK_LENDER_HANDOFF_ENABLED === "true") return { ok: true, hub: "lender" };
     return { ok: false, status: 404, reason: "linking_disabled" };
   }
   return { ok: false, status: 400, reason: "claims_rejected" };
