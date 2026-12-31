@@ -82,7 +82,7 @@ export async function issueAuthenticatedSpecialistAssertion(
     nonceCookie,
     now,
     centralExp,
-    ...(hub.hub === "insurance" ? { hub: "insurance" as const } : {}),
+    ...(hub.hub === "move" ? {} : { hub: hub.hub }),
   }, gate.privatePkcs8);
 }
 
