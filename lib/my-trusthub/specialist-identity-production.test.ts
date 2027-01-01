@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { createPublicKey, generateKeyPairSync, verify } from "node:crypto";
+import { createHash, createPublicKey, generateKeyPairSync, verify } from "node:crypto";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 
@@ -666,4 +666,37 @@ test("contractor, senior, and investor flags do not change Move, Insurance, or L
   assert.equal(seniorDenied.body.reason, "linking_disabled");
   assert.equal(investorDenied.status, 404);
   assert.equal(investorDenied.body.reason, "linking_disabled");
+});
+
+test("UI mint reuses production continuation claims for hub lender and a bound nonce", async () => {
+  const pair = keys();
+  const env = {
+    ...baseEnv,
+    MTH_SPECIALIST_IDENTITY_SIGNING_KEY: pair.privatePkcs8,
+    ASK_LENDER_HANDOFF_ENABLED: "true",
+  };
+  const nonceCookie = "ui-handoff-nonce-value";
+  const sessionExpiresAt = NOW + 10 * 60 * 1000;
+  const minted = await openProductionContinuation(
+    continuationRequest({ hub: "lender", nonceCookie }),
+    env,
+    async () => parentAt(sessionExpiresAt),
+    { now: () => NOW },
+  );
+  assert.equal(minted.status, 200);
+  const claims = JSON.parse(String(minted.body.assertion)) as Record<string, unknown>;
+  assert.equal(claims.aud, PRODUCTION_LENDER_AUDIENCE);
+  assert.equal(claims.purpose, "lender.workspace:continue");
+  assert.equal(claims.nonceHash, createHash("sha256").update(nonceCookie).digest("hex"));
+  const expired = await openProductionContinuation(
+    continuationRequest({ hub: "lender", nonceCookie }),
+    env,
+    async () => parentAt(NOW - 1),
+    { now: () => NOW },
+  );
+  assert.equal(expired.status, 401);
+  assert.equal(expired.body.reason, "parent_session_required");
+  const continuation = readFileSync(new URL("../../app/api/specialist-identity/continuation/route.ts", import.meta.url), "utf8");
+  assert.equal(continuation.includes("openProductionContinuation"), true);
+  assert.equal(continuation.includes("/my/specialist-continue"), false);
 });
