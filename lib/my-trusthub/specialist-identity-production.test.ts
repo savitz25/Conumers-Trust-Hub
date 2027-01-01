@@ -7,9 +7,12 @@ import { ASK_PREVIEW, ISOLATED_PROJECT, MOVE_PREVIEW } from "./profile-save/isol
 import { issueAuthenticatedSpecialistAssertion } from "./specialist-identity-endpoint.ts";
 import {
   PRODUCTION_ASK_ISSUER,
+  PRODUCTION_CONTRACTOR_AUDIENCE,
   PRODUCTION_INSURANCE_AUDIENCE,
+  PRODUCTION_INVESTOR_AUDIENCE,
   PRODUCTION_LENDER_AUDIENCE,
   PRODUCTION_MOVE_AUDIENCE,
+  PRODUCTION_SENIOR_AUDIENCE,
   mintProductionSpecialistAssertion,
   openProductionContinuation,
   productionLinkingStatus,
@@ -349,7 +352,7 @@ test("an unknown hub is rejected and does not mint", async () => {
     ASK_INSURANCE_HANDOFF_ENABLED: "true",
   };
   const clock = { now: () => NOW };
-  for (const hub of ["senior", "contractor", "", "Move", "Insurance", "Lender", null]) {
+  for (const hub of ["", "Move", "Insurance", "Lender", "Contractor", "Senior", "Investor", null]) {
     const rejected = await openProductionContinuation(
       continuationRequest({ hub }),
       env,
@@ -373,8 +376,14 @@ test("ask revoke stays the synthetic Move path", () => {
   assert.match(revoke, /synthetic_disabled/);
   assert.equal(revoke.includes("ASK_INSURANCE_HANDOFF_ENABLED"), false);
   assert.equal(revoke.includes("ASK_LENDER_HANDOFF_ENABLED"), false);
+  assert.equal(revoke.includes("ASK_CONTRACTOR_HANDOFF_ENABLED"), false);
+  assert.equal(revoke.includes("ASK_SENIOR_HANDOFF_ENABLED"), false);
+  assert.equal(revoke.includes("ASK_INVESTOR_HANDOFF_ENABLED"), false);
   assert.equal(revoke.includes("insurancetrusthub.com"), false);
   assert.equal(revoke.includes("lendertrusthub.com"), false);
+  assert.equal(revoke.includes("contractortrusthub.com"), false);
+  assert.equal(revoke.includes("seniortrusthub.com"), false);
+  assert.equal(revoke.includes("investortrusthub.com"), false);
   assert.equal(revokeFn.includes("insurancetrusthub.com"), false);
   assert.equal(revokeFn.includes("REVOKE_ASSERTION_PURPOSE"), true);
   assert.equal(revokeFn.includes("SYNTHETIC_MOVE_AUDIENCE"), true);
@@ -453,4 +462,208 @@ test("insurance and lender flags do not change each other's mint", async () => {
   assert.equal(insuranceDenied.body.reason, "linking_disabled");
   assert.equal(move.status, 200);
   assert.equal(JSON.parse(String(move.body.assertion)).aud, PRODUCTION_MOVE_AUDIENCE);
+});
+
+test("hub contractor signs the contractor audience with the same key and claim order", async () => {
+  const pair = keys();
+  const env = {
+    ...baseEnv,
+    MTH_SPECIALIST_IDENTITY_SIGNING_KEY: pair.privatePkcs8,
+    ASK_CONTRACTOR_HANDOFF_ENABLED: "true",
+  };
+  const sessionExpiresAt = NOW + 10 * 60 * 1000;
+  const minted = await openProductionContinuation(
+    continuationRequest({ hub: "contractor" }),
+    env,
+    async () => parentAt(sessionExpiresAt),
+    { now: () => NOW },
+  );
+  assert.equal(minted.status, 200);
+  const assertion = String(minted.body.assertion);
+  const claims = JSON.parse(assertion) as Record<string, unknown>;
+  assert.deepEqual(Object.keys(claims), CLAIM_KEYS);
+  assert.equal(claims.aud, PRODUCTION_CONTRACTOR_AUDIENCE);
+  assert.equal(claims.purpose, "contractor.workspace:continue");
+  assert.equal(claims.iss, PRODUCTION_ASK_ISSUER);
+  assert.equal(claims.iat, NOW);
+  assert.equal(claims.exp, NOW + 60_000);
+  assert.equal(claims.centralExp, sessionExpiresAt);
+  assert.equal(claims.sub, A);
+  assert.equal(claims.unlink, false);
+  const key = createPublicKey({ key: Buffer.from(pair.publicSpki, "base64"), format: "der", type: "spki" });
+  assert.equal(verify(null, Buffer.from(assertion), key, Buffer.from(String(minted.body.signature), "base64")), true);
+});
+
+test("contractor handoff stays disabled unless its flag is exactly true, and Move still mints", async () => {
+  const pair = keys();
+  const env = { ...baseEnv, MTH_SPECIALIST_IDENTITY_SIGNING_KEY: pair.privatePkcs8 };
+  const clock = { now: () => NOW };
+  const parent = async () => parentAt(NOW + 60_000);
+  for (const flag of [undefined, "false", "TRUE", " true"] as const) {
+    const flagged = flag === undefined ? env : { ...env, ASK_CONTRACTOR_HANDOFF_ENABLED: flag };
+    const denied = await openProductionContinuation(continuationRequest({ hub: "contractor" }), flagged, parent, clock);
+    assert.equal(denied.status, 404);
+    assert.equal(denied.body.reason, "linking_disabled");
+    assert.equal(denied.body.assertion, undefined);
+  }
+  const move = await openProductionContinuation(continuationRequest(), env, parent, clock);
+  assert.equal(move.status, 200);
+  const claims = JSON.parse(String(move.body.assertion)) as { aud: string; purpose: string };
+  assert.equal(claims.aud, PRODUCTION_MOVE_AUDIENCE);
+  assert.equal(claims.purpose, "move.workspace:continue");
+});
+
+test("hub senior signs the senior audience with the same key and claim order", async () => {
+  const pair = keys();
+  const env = {
+    ...baseEnv,
+    MTH_SPECIALIST_IDENTITY_SIGNING_KEY: pair.privatePkcs8,
+    ASK_SENIOR_HANDOFF_ENABLED: "true",
+  };
+  const sessionExpiresAt = NOW + 10 * 60 * 1000;
+  const minted = await openProductionContinuation(
+    continuationRequest({ hub: "senior" }),
+    env,
+    async () => parentAt(sessionExpiresAt),
+    { now: () => NOW },
+  );
+  assert.equal(minted.status, 200);
+  const assertion = String(minted.body.assertion);
+  const claims = JSON.parse(assertion) as Record<string, unknown>;
+  assert.deepEqual(Object.keys(claims), CLAIM_KEYS);
+  assert.equal(claims.aud, PRODUCTION_SENIOR_AUDIENCE);
+  assert.equal(claims.purpose, "senior.workspace:continue");
+  assert.equal(claims.iss, PRODUCTION_ASK_ISSUER);
+  assert.equal(claims.iat, NOW);
+  assert.equal(claims.exp, NOW + 60_000);
+  assert.equal(claims.centralExp, sessionExpiresAt);
+  assert.equal(claims.sub, A);
+  assert.equal(claims.unlink, false);
+  const key = createPublicKey({ key: Buffer.from(pair.publicSpki, "base64"), format: "der", type: "spki" });
+  assert.equal(verify(null, Buffer.from(assertion), key, Buffer.from(String(minted.body.signature), "base64")), true);
+});
+
+test("senior handoff stays disabled unless its flag is exactly true, and Move still mints", async () => {
+  const pair = keys();
+  const env = { ...baseEnv, MTH_SPECIALIST_IDENTITY_SIGNING_KEY: pair.privatePkcs8 };
+  const clock = { now: () => NOW };
+  const parent = async () => parentAt(NOW + 60_000);
+  for (const flag of [undefined, "false", "TRUE", " true"] as const) {
+    const flagged = flag === undefined ? env : { ...env, ASK_SENIOR_HANDOFF_ENABLED: flag };
+    const denied = await openProductionContinuation(continuationRequest({ hub: "senior" }), flagged, parent, clock);
+    assert.equal(denied.status, 404);
+    assert.equal(denied.body.reason, "linking_disabled");
+    assert.equal(denied.body.assertion, undefined);
+  }
+  const move = await openProductionContinuation(continuationRequest(), env, parent, clock);
+  assert.equal(move.status, 200);
+  const claims = JSON.parse(String(move.body.assertion)) as { aud: string; purpose: string };
+  assert.equal(claims.aud, PRODUCTION_MOVE_AUDIENCE);
+  assert.equal(claims.purpose, "move.workspace:continue");
+});
+
+test("hub investor signs the investor audience with the same key and claim order", async () => {
+  const pair = keys();
+  const env = {
+    ...baseEnv,
+    MTH_SPECIALIST_IDENTITY_SIGNING_KEY: pair.privatePkcs8,
+    ASK_INVESTOR_HANDOFF_ENABLED: "true",
+  };
+  const sessionExpiresAt = NOW + 10 * 60 * 1000;
+  const minted = await openProductionContinuation(
+    continuationRequest({ hub: "investor" }),
+    env,
+    async () => parentAt(sessionExpiresAt),
+    { now: () => NOW },
+  );
+  assert.equal(minted.status, 200);
+  const assertion = String(minted.body.assertion);
+  const claims = JSON.parse(assertion) as Record<string, unknown>;
+  assert.deepEqual(Object.keys(claims), CLAIM_KEYS);
+  assert.equal(claims.aud, PRODUCTION_INVESTOR_AUDIENCE);
+  assert.equal(claims.purpose, "investor.workspace:continue");
+  assert.equal(claims.iss, PRODUCTION_ASK_ISSUER);
+  assert.equal(claims.iat, NOW);
+  assert.equal(claims.exp, NOW + 60_000);
+  assert.equal(claims.centralExp, sessionExpiresAt);
+  assert.equal(claims.sub, A);
+  assert.equal(claims.unlink, false);
+  const key = createPublicKey({ key: Buffer.from(pair.publicSpki, "base64"), format: "der", type: "spki" });
+  assert.equal(verify(null, Buffer.from(assertion), key, Buffer.from(String(minted.body.signature), "base64")), true);
+});
+
+test("investor handoff stays disabled unless its flag is exactly true, and Move still mints", async () => {
+  const pair = keys();
+  const env = { ...baseEnv, MTH_SPECIALIST_IDENTITY_SIGNING_KEY: pair.privatePkcs8 };
+  const clock = { now: () => NOW };
+  const parent = async () => parentAt(NOW + 60_000);
+  for (const flag of [undefined, "false", "TRUE", " true"] as const) {
+    const flagged = flag === undefined ? env : { ...env, ASK_INVESTOR_HANDOFF_ENABLED: flag };
+    const denied = await openProductionContinuation(continuationRequest({ hub: "investor" }), flagged, parent, clock);
+    assert.equal(denied.status, 404);
+    assert.equal(denied.body.reason, "linking_disabled");
+    assert.equal(denied.body.assertion, undefined);
+  }
+  const move = await openProductionContinuation(continuationRequest(), env, parent, clock);
+  assert.equal(move.status, 200);
+  const claims = JSON.parse(String(move.body.assertion)) as { aud: string; purpose: string };
+  assert.equal(claims.aud, PRODUCTION_MOVE_AUDIENCE);
+  assert.equal(claims.purpose, "move.workspace:continue");
+});
+
+test("contractor, senior, and investor flags do not change Move, Insurance, or Lender minting", async () => {
+  const pair = keys();
+  const signing = { ...baseEnv, MTH_SPECIALIST_IDENTITY_SIGNING_KEY: pair.privatePkcs8 };
+  const clock = { now: () => NOW };
+  const parent = async () => parentAt(NOW + 60_000);
+  const remainingOnly = {
+    ...signing,
+    ASK_CONTRACTOR_HANDOFF_ENABLED: "true",
+    ASK_SENIOR_HANDOFF_ENABLED: "true",
+    ASK_INVESTOR_HANDOFF_ENABLED: "true",
+  };
+  const contractor = await openProductionContinuation(continuationRequest({ hub: "contractor" }), remainingOnly, parent, clock);
+  const senior = await openProductionContinuation(continuationRequest({ hub: "senior" }), remainingOnly, parent, clock);
+  const investor = await openProductionContinuation(continuationRequest({ hub: "investor" }), remainingOnly, parent, clock);
+  const insuranceDenied = await openProductionContinuation(continuationRequest({ hub: "insurance" }), remainingOnly, parent, clock);
+  const lenderDenied = await openProductionContinuation(continuationRequest({ hub: "lender" }), remainingOnly, parent, clock);
+  const move = await openProductionContinuation(continuationRequest(), remainingOnly, parent, clock);
+  assert.equal(contractor.status, 200);
+  assert.equal(JSON.parse(String(contractor.body.assertion)).aud, PRODUCTION_CONTRACTOR_AUDIENCE);
+  assert.equal(JSON.parse(String(contractor.body.assertion)).purpose, "contractor.workspace:continue");
+  assert.equal(senior.status, 200);
+  assert.equal(JSON.parse(String(senior.body.assertion)).aud, PRODUCTION_SENIOR_AUDIENCE);
+  assert.equal(JSON.parse(String(senior.body.assertion)).purpose, "senior.workspace:continue");
+  assert.equal(investor.status, 200);
+  assert.equal(JSON.parse(String(investor.body.assertion)).aud, PRODUCTION_INVESTOR_AUDIENCE);
+  assert.equal(JSON.parse(String(investor.body.assertion)).purpose, "investor.workspace:continue");
+  assert.equal(insuranceDenied.status, 404);
+  assert.equal(insuranceDenied.body.reason, "linking_disabled");
+  assert.equal(lenderDenied.status, 404);
+  assert.equal(lenderDenied.body.reason, "linking_disabled");
+  assert.equal(move.status, 200);
+  assert.equal(JSON.parse(String(move.body.assertion)).aud, PRODUCTION_MOVE_AUDIENCE);
+
+  const existingOnly = {
+    ...signing,
+    ASK_INSURANCE_HANDOFF_ENABLED: "true",
+    ASK_LENDER_HANDOFF_ENABLED: "true",
+  };
+  const insurance = await openProductionContinuation(continuationRequest({ hub: "insurance" }), existingOnly, parent, clock);
+  const lender = await openProductionContinuation(continuationRequest({ hub: "lender" }), existingOnly, parent, clock);
+  const contractorDenied = await openProductionContinuation(continuationRequest({ hub: "contractor" }), existingOnly, parent, clock);
+  const seniorDenied = await openProductionContinuation(continuationRequest({ hub: "senior" }), existingOnly, parent, clock);
+  const investorDenied = await openProductionContinuation(continuationRequest({ hub: "investor" }), existingOnly, parent, clock);
+  assert.equal(insurance.status, 200);
+  assert.equal(JSON.parse(String(insurance.body.assertion)).aud, PRODUCTION_INSURANCE_AUDIENCE);
+  assert.equal(JSON.parse(String(insurance.body.assertion)).purpose, "insurance.workspace:continue");
+  assert.equal(lender.status, 200);
+  assert.equal(JSON.parse(String(lender.body.assertion)).aud, PRODUCTION_LENDER_AUDIENCE);
+  assert.equal(JSON.parse(String(lender.body.assertion)).purpose, "lender.workspace:continue");
+  assert.equal(contractorDenied.status, 404);
+  assert.equal(contractorDenied.body.reason, "linking_disabled");
+  assert.equal(seniorDenied.status, 404);
+  assert.equal(seniorDenied.body.reason, "linking_disabled");
+  assert.equal(investorDenied.status, 404);
+  assert.equal(investorDenied.body.reason, "linking_disabled");
 });
