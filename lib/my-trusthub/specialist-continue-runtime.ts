@@ -10,7 +10,6 @@ import {
   specialistContinueAssertionField,
   specialistContinueErrorPath,
   specialistContinueFlagsOn,
-  specialistContinueMintPath,
   specialistContinueOriginAllowed,
   specialistContinueRelayForm,
   specialistContinueRestartForm,
@@ -120,7 +119,7 @@ export async function handleSpecialistContinueMint(
     return failed(request, "specialist-handoff-nonce");
   }
   const parent = await authenticate();
-  if (!verifiedParent(parent)) return signedOut(request, specialistContinueMintPath(hub, nonce));
+  if (!verifiedParent(parent)) return signedOut(request, specialistContinueRestartPath(hub));
   if (!parent.emailVerified) return failed(request, "specialist-handoff-email");
   const now = clock?.now() ?? Date.now();
   if (!Number.isInteger(parent.sessionExpiresAt) || !(parent.sessionExpiresAt > now)) {

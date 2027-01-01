@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash, generateKeyPairSync } from "node:crypto";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import {
@@ -80,6 +81,9 @@ test("POST rejects a missing or wrong Origin", async () => {
   const missing = await handleSpecialistContinuePost(post(null), env({ VERCEL_ENV: "production" }), authenticate);
   assert.equal(missing.status, 303);
   assert.equal(new URL(missing.headers.get("location") ?? "", ASK_PRODUCTION_ORIGIN).searchParams.get("error"), "specialist-handoff-origin");
+  const nullOrigin = await handleSpecialistContinuePost(post("null"), env({ VERCEL_ENV: "production" }), authenticate);
+  assert.equal(nullOrigin.status, 303);
+  assert.match(nullOrigin.headers.get("location") ?? "", /error=specialist-handoff-origin/);
   const wrong = await handleSpecialistContinuePost(post("https://evil.example"), env({ VERCEL_ENV: "production" }), authenticate);
   assert.equal(wrong.status, 303);
   assert.match(wrong.headers.get("location") ?? "", /error=specialist-handoff-origin/);
@@ -148,8 +152,10 @@ test("mint rejects a bad nonce format, flags off, unknown hub, signed out, and u
   const signedOut = await handleSpecialistContinueMint(new Request(mintUrl()), env(), async () => null, clock);
   assert.equal(
     signedOut.headers.get("location"),
-    `${ASK_PRODUCTION_ORIGIN}/my/sign-in?next=${encodeURIComponent(`/my/specialist-continue/mint?hub=lender&nonce=${NONCE}`)}`,
+    `${ASK_PRODUCTION_ORIGIN}/my/sign-in?next=${encodeURIComponent("/my/specialist-continue?hub=lender")}`,
   );
+  assert.equal((signedOut.headers.get("location") ?? "").includes("nonce"), false);
+  assert.equal((signedOut.headers.get("location") ?? "").includes(NONCE), false);
   const unverified = await handleSpecialistContinueMint(new Request(mintUrl()), env(), async () => parent({ emailVerified: false }), clock);
   assert.match(unverified.headers.get("location") ?? "", /error=specialist-handoff-email/);
 });
@@ -164,7 +170,7 @@ test("mint returns escaped relay HTML with fixed action, required headers, and n
   assert.equal(response.status, 200);
   assert.equal(response.headers.get("location"), null);
   assert.equal(response.headers.get("cache-control"), "no-store");
-  assert.equal(response.headers.get("referrer-policy"), "no-referrer");
+  assert.equal(response.headers.get("referrer-policy"), "strict-origin");
   assert.equal(response.headers.get("x-content-type-options"), "nosniff");
   const csp = response.headers.get("content-security-policy") ?? "";
   assert.match(csp, /default-src 'none'/);
@@ -206,10 +212,7 @@ test("mint returns escaped relay HTML with fixed action, required headers, and n
 
 test("signed-out continue and mint resume through a safe sign-in next, and open redirects are rejected", async () => {
   assert.equal(safeReturn("/my/specialist-continue?hub=lender"), "/my/specialist-continue?hub=lender");
-  assert.equal(
-    safeReturn(`/my/specialist-continue/mint?hub=lender&nonce=${NONCE}`),
-    `/my/specialist-continue/mint?hub=lender&nonce=${NONCE}`,
-  );
+  assert.equal(safeReturn(`/my/specialist-continue/mint?hub=lender&nonce=${NONCE}`), "/my");
   for (const next of [
     "//evil.example",
     "/\\evil.example",
@@ -218,6 +221,7 @@ test("signed-out continue and mint resume through a safe sign-in next, and open 
     "/my/specialist-continue/mint?hub=lender&nonce=short",
     "/my/specialist-continue?hub=https://evil.example",
     "/my/specialist-continue/mint?hub=lender&nonce=abc&next=//evil.example",
+    `/my/specialist-continue/mint?hub=lender&nonce=${NONCE}`,
   ]) {
     assert.equal(safeReturn(next), "/my", next);
   }
@@ -227,6 +231,8 @@ test("signed-out continue and mint resume through a safe sign-in next, and open 
     async () => parent(),
   );
   assert.equal(restart.status, 200);
+  assert.equal(restart.headers.get("referrer-policy"), "strict-origin");
+  assert.equal(restart.headers.get("cache-control"), "no-store");
   const html = await restart.text();
   assert.match(html, /Continuing to My Lending…/);
   assert.match(html, /<form method="post" action="\/my\/specialist-continue">/);
@@ -239,6 +245,33 @@ test("signed-out continue and mint resume through a safe sign-in next, and open 
     signedOutGet.headers.get("location"),
     `${ASK_PRODUCTION_ORIGIN}/my/sign-in?next=${encodeURIComponent("/my/specialist-continue?hub=lender")}`,
   );
+});
+
+test("handoff form pages send Referrer-Policy strict-origin and leave other /my pages on no-referrer", () => {
+  const config = readFileSync(new URL("../../next.config.ts", import.meta.url), "utf8");
+  assert.match(config, /never the path or query/);
+  const handoffBlock = config.slice(config.indexOf("const handoffFormPages"), config.indexOf("return ["));
+  for (const source of [
+    "'/my'",
+    "'/my/saved'",
+    "'/my/projects'",
+    "'/my/projects/:projectId'",
+    "'/my/you'",
+    "'/my/watches'",
+    "'/my/alerts'",
+    "'/my/alerts/:alertId'",
+    "'/my/hubs/move'",
+    "'/my/sessions/:sessionId'",
+    "'/my/specialist-continue'",
+    "'/my/specialist-continue/mint'",
+  ]) {
+    assert.equal(handoffBlock.includes(source), true, source);
+  }
+  for (const source of ["'/my/sign-in'", "'/my/recover'", "'/my/create-account'"]) {
+    assert.equal(handoffBlock.includes(source), false, source);
+  }
+  assert.match(config, /\{ source: '\/my\/:path\*', headers: privateHeaders \}/);
+  assert.match(config, /header\.key === 'Referrer-Policy' \? \{ \.\.\.header, value: 'strict-origin' \}/);
 });
 
 test("mint handles an expired parent session", async () => {

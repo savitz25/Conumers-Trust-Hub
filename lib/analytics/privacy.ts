@@ -169,12 +169,59 @@ export function sanitizeCaptureResult<T extends { event?: string; properties?: R
   return event;
 }
 
+function stripSensitiveParamsFromNestedValue(value: string): string {
+  let decoded = value;
+  let encoded = false;
+  try {
+    const once = decodeURIComponent(value);
+    if (once !== value) {
+      decoded = once;
+      encoded = true;
+    }
+  } catch {
+    return value;
+  }
+  if (!decoded.includes('?') && !decoded.includes('nonce=')) return value;
+  try {
+    const nested = new URL(decoded, 'https://www.asktrusthub.com');
+    let changed = false;
+    for (const key of [...nested.searchParams.keys()]) {
+      if (isSensitiveQueryKey(key)) {
+        nested.searchParams.delete(key);
+        changed = true;
+      } else {
+        const current = nested.searchParams.get(key);
+        if (typeof current === 'string') {
+          const cleaned = stripSensitiveParamsFromNestedValue(current);
+          if (cleaned !== current) {
+            nested.searchParams.set(key, cleaned);
+            changed = true;
+          }
+        }
+      }
+    }
+    if (!changed) return value;
+    const next = `${nested.pathname}${nested.search}`;
+    return encoded ? encodeURIComponent(next) : next;
+  } catch {
+    return value;
+  }
+}
+
 export function sanitizeAnalyticsUrl(raw: string | undefined | null): string | undefined {
   if (!raw) return undefined;
   try {
     const url = new URL(raw, 'https://www.asktrusthub.com');
     for (const key of [...url.searchParams.keys()]) {
-      if (isSensitiveQueryKey(key)) url.searchParams.delete(key);
+      if (isSensitiveQueryKey(key)) {
+        url.searchParams.delete(key);
+        continue;
+      }
+      const current = url.searchParams.get(key);
+      if (typeof current === 'string') {
+        const cleaned = stripSensitiveParamsFromNestedValue(current);
+        if (cleaned !== current) url.searchParams.set(key, cleaned);
+      }
     }
     url.hash = '';
     url.username = '';
@@ -206,7 +253,10 @@ export function redactSensitiveParamsInText(text: string): string {
   // name=value pairs inside arbitrary text (a serialized element chain is not a parseable URL).
   return text.replace(/([?&]|&amp;)([^=&;"'\s]+)=([^&;"'\s]*)/g, (match, lead: string, key: string) => {
     let decoded = key; try { decoded = decodeURIComponent(key); } catch { /* keep raw name */ }
-    return isSensitiveQueryKey(decoded) ? `${lead}${key}=[redacted]` : match;
+    if (isSensitiveQueryKey(decoded)) return `${lead}${key}=[redacted]`;
+    const value = match.slice(lead.length + key.length + 1);
+    const cleaned = stripSensitiveParamsFromNestedValue(value);
+    return cleaned === value ? match : `${lead}${key}=${cleaned}`;
   });
 }
 

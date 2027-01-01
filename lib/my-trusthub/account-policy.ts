@@ -119,20 +119,6 @@ function safeSpecialistContinueReturn(decoded: string): string | null {
     if ([...u.searchParams.keys()].join(',') !== 'hub' || u.searchParams.get('hub') !== 'lender') return null;
     return '/my/specialist-continue?hub=lender';
   }
-  if (u.pathname === '/my/specialist-continue/mint') {
-    const keys = [...u.searchParams.keys()].sort().join(',');
-    const nonce = u.searchParams.get('nonce') ?? '';
-    if (keys !== 'hub,nonce' || u.searchParams.get('hub') !== 'lender') return null;
-    if (!/^[A-Za-z0-9_-]+$/.test(nonce)) return null;
-    try {
-      const padded = nonce.replace(/-/g, '+').replace(/_/g, '/');
-      const decodedNonce = atob(padded + '='.repeat((4 - (padded.length % 4)) % 4));
-      if (decodedNonce.length < 32) return null;
-    } catch {
-      return null;
-    }
-    return `/my/specialist-continue/mint?hub=lender&nonce=${nonce}`;
-  }
   return null;
 }
 /** Paths only: no research, opaque handoff tokens or arbitrary query payloads. */

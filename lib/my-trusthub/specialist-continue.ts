@@ -108,7 +108,10 @@ export function specialistContinueRelayForm(hub: SpecialistContinueHub, assertio
     html,
     headers: {
       "Cache-Control": "no-store",
-      "Referrer-Policy": "no-referrer",
+      // strict-origin sends only scheme+host, never path or query, so the mint
+      // nonce cannot leak through Referer. no-referrer would make Chrome POST
+      // with Origin:null, which Lender arrive rejects.
+      "Referrer-Policy": "strict-origin",
       "X-Content-Type-Options": "nosniff",
       "Content-Type": "text/html; charset=utf-8",
       "Content-Security-Policy": `default-src 'none'; form-action ${formAction}; script-src 'nonce-${nonceAttr}'; frame-ancestors 'none'`,
@@ -128,10 +131,6 @@ export function specialistContinueRestartPath(hub: SpecialistContinueHub): strin
   return `/my/specialist-continue?hub=${hub}`;
 }
 
-export function specialistContinueMintPath(hub: SpecialistContinueHub, nonce: string): string {
-  return `/my/specialist-continue/mint?hub=${hub}&nonce=${nonce}`;
-}
-
 export function specialistContinueRestartForm(hub: SpecialistContinueHub): {
   html: string;
   headers: Record<string, string>;
@@ -142,7 +141,9 @@ export function specialistContinueRestartForm(hub: SpecialistContinueHub): {
     html,
     headers: {
       "Cache-Control": "no-store",
-      "Referrer-Policy": "no-referrer",
+      // strict-origin sends only scheme+host, never path or query. The restart
+      // form POST needs a real Origin; no-referrer would send Origin:null.
+      "Referrer-Policy": "strict-origin",
       "X-Content-Type-Options": "nosniff",
       "Content-Type": "text/html; charset=utf-8",
       "Content-Security-Policy": "default-src 'none'; form-action 'self'; frame-ancestors 'none'",

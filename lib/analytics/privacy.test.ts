@@ -41,6 +41,31 @@ test('sanitizeAnalyticsUrl strips specialist-continue mint nonce from captured U
   assert.equal(pageview?.properties?.token, 'phc_test_token');
 });
 
+test('sanitizeAnalyticsUrl strips nonce nested inside an encoded sign-in next value', () => {
+  const nonce = 'abcdefghijklmnopqrstuvwxyz0123456789ABCDE';
+  const nested = `/my/specialist-continue/mint?hub=lender&nonce=${nonce}`;
+  const url = sanitizeAnalyticsUrl(
+    `https://www.asktrusthub.com/my/sign-in?next=${encodeURIComponent(nested)}`,
+  );
+  assert.ok(url);
+  assert.doesNotMatch(url, /nonce=/);
+  assert.doesNotMatch(url, new RegExp(nonce));
+  assert.match(url, /next=/);
+  const decodedNext = decodeURIComponent(new URL(url).searchParams.get('next') ?? '');
+  assert.equal(decodedNext, '/my/specialist-continue/mint?hub=lender');
+  const pageview = sanitizeCaptureResult({
+    event: '$pageview',
+    properties: {
+      token: 'phc_test_token',
+      distinct_id: 'anon-1',
+      $current_url: `https://www.asktrusthub.com/my/sign-in?next=${encodeURIComponent(nested)}`,
+      $pathname: '/my/sign-in',
+    },
+  });
+  assert.doesNotMatch(String(pageview?.properties?.$current_url ?? ''), /nonce=/);
+  assert.doesNotMatch(String(pageview?.properties?.$current_url ?? ''), new RegExp(nonce));
+});
+
 test('stripForbiddenProperties drops raw search and identity fields', () => {
   const cleaned = stripForbiddenProperties({
     hub: 'ask',
