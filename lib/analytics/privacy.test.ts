@@ -66,6 +66,19 @@ test('sanitizeAnalyticsUrl strips nonce nested inside an encoded sign-in next va
   assert.doesNotMatch(String(pageview?.properties?.$current_url ?? ''), new RegExp(nonce));
 });
 
+test('sanitizeAnalyticsUrl fails closed on deeply nested next values without throwing', () => {
+  const nonce = 'abcdefghijklmnopqrstuvwxyz0123456789ABCDE';
+  let nested = `/my/specialist-continue/mint?hub=lender&nonce=${nonce}`;
+  for (let i = 0; i < 12; i += 1) nested = `/my/sign-in?next=${encodeURIComponent(nested)}`;
+  let url: string | undefined;
+  assert.doesNotThrow(() => {
+    url = sanitizeAnalyticsUrl(`https://www.asktrusthub.com${nested}`);
+  });
+  assert.ok(url);
+  assert.doesNotMatch(url ?? '', /nonce=/);
+  assert.doesNotMatch(url ?? '', new RegExp(nonce));
+});
+
 test('stripForbiddenProperties drops raw search and identity fields', () => {
   const cleaned = stripForbiddenProperties({
     hub: 'ask',

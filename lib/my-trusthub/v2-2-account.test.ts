@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
-import { accessMode, accountFormAvailable, accountRuntime, admitted, admittedWorkspaceRedirect, captchaState, emailRequestAllowed, PARENT_BACKEND, PARENT_ORIGIN, previewAccountAccess, recentVerifiedAuthentication, registrationAllowed, registrationInvitationAvailable, safeReturn, type AccountEnv } from './account-policy.ts';
+import { accessMode, accountFormAvailable, accountRuntime, admitted, admittedWorkspaceRedirect, captchaState, emailRequestAllowed, PARENT_BACKEND, PARENT_ORIGIN, previewAccountAccess, recentVerifiedAuthentication, registrationAllowed, registrationInvitationAvailable, safeReturn, withAuthComplete, type AccountEnv } from './account-policy.ts';
 import { EMAIL_MESSAGE, RECOVERY_MESSAGE, runAccountOperation, type AuthApi, type Diagnostic, type AccountResult } from './account-service.ts';
 import { exchangeAccountCode } from './account-callback.ts';
 import { importRequestKey, retireAcknowledged } from './guest-retirement.ts';
@@ -158,6 +158,12 @@ test('optional magic link never creates a user with signup on or off', async () 
     assert.equal(await exchangeAccountCode(sdk.api, 'verified-link-fixture', '/my/saved', env), '/my/saved?auth=complete');
     assert.equal(sdk.current()?.id, user.id);
   }
+});
+test('sign-in callback appends auth=complete without breaking an existing next query', async () => {
+  const sdk = fixture();
+  assert.equal(withAuthComplete('/my/saved'), '/my/saved?auth=complete');
+  assert.equal(withAuthComplete('/my/specialist-continue?hub=lender'), '/my/specialist-continue?hub=lender&auth=complete');
+  assert.equal(await exchangeAccountCode(sdk.api, 'verified-link-fixture', '/my/specialist-continue?hub=lender', env), '/my/specialist-continue?hub=lender&auth=complete');
 });
 test('password login rejects unconfirmed/ineligible users and clears their session', async () => {
   for (const config of [{ denied: true }, {}]) {

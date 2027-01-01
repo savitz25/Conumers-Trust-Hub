@@ -169,20 +169,23 @@ export function sanitizeCaptureResult<T extends { event?: string; properties?: R
   return event;
 }
 
-function stripSensitiveParamsFromNestedValue(value: string): string {
-  let decoded = value;
-  let encoded = false;
+const NESTED_QUERY_SANITIZE_MAX_DEPTH = 10;
+
+function stripSensitiveParamsFromNestedValue(value: string, depth = 0): string {
+  if (depth >= NESTED_QUERY_SANITIZE_MAX_DEPTH) return '[redacted]';
   try {
-    const once = decodeURIComponent(value);
-    if (once !== value) {
-      decoded = once;
-      encoded = true;
+    let decoded = value;
+    let encoded = false;
+    try {
+      const once = decodeURIComponent(value);
+      if (once !== value) {
+        decoded = once;
+        encoded = true;
+      }
+    } catch {
+      return value;
     }
-  } catch {
-    return value;
-  }
-  if (!decoded.includes('?') && !decoded.includes('nonce=')) return value;
-  try {
+    if (!decoded.includes('?') && !decoded.includes('nonce=')) return value;
     const nested = new URL(decoded, 'https://www.asktrusthub.com');
     let changed = false;
     for (const key of [...nested.searchParams.keys()]) {
@@ -192,7 +195,7 @@ function stripSensitiveParamsFromNestedValue(value: string): string {
       } else {
         const current = nested.searchParams.get(key);
         if (typeof current === 'string') {
-          const cleaned = stripSensitiveParamsFromNestedValue(current);
+          const cleaned = stripSensitiveParamsFromNestedValue(current, depth + 1);
           if (cleaned !== current) {
             nested.searchParams.set(key, cleaned);
             changed = true;
@@ -204,7 +207,7 @@ function stripSensitiveParamsFromNestedValue(value: string): string {
     const next = `${nested.pathname}${nested.search}`;
     return encoded ? encodeURIComponent(next) : next;
   } catch {
-    return value;
+    return '[redacted]';
   }
 }
 

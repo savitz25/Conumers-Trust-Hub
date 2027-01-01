@@ -111,6 +111,17 @@ export function admittedWorkspaceRedirect(
   if (!admitted(user, env)) return null;
   return next;
 }
+/** Append auth=complete without turning an existing query into a second `?`. */
+export function withAuthComplete(destination: string): string {
+  try {
+    const url = new URL(destination, PARENT_ORIGIN);
+    if (url.origin !== PARENT_ORIGIN || !url.pathname.startsWith('/')) return '/my?auth=complete';
+    url.searchParams.set('auth', 'complete');
+    return `${url.pathname}${url.search}`;
+  } catch {
+    return '/my?auth=complete';
+  }
+}
 function safeSpecialistContinueReturn(decoded: string): string | null {
   if (/[\\\s#%\u0000-\u001f]/.test(decoded) || decoded.startsWith('//') || decoded.includes('://')) return null;
   const u = new URL(decoded, PARENT_ORIGIN);

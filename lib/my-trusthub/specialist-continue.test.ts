@@ -18,7 +18,9 @@ import {
   handleSpecialistContinueMint,
   handleSpecialistContinuePost,
 } from "./specialist-continue-runtime.ts";
-import { safeReturn } from "./account-policy.ts";
+import { PARENT_BACKEND, PARENT_ORIGIN, safeReturn, withAuthComplete, type AccountEnv } from "./account-policy.ts";
+import { exchangeAccountCode } from "./account-callback.ts";
+import { runAccountOperation, type AuthApi } from "./account-service.ts";
 
 const A = "11111111-1111-4111-8111-111111111111";
 const NOW = 1_700_000_000_000;
@@ -245,6 +247,78 @@ test("signed-out continue and mint resume through a safe sign-in next, and open 
     signedOutGet.headers.get("location"),
     `${ASK_PRODUCTION_ORIGIN}/my/sign-in?next=${encodeURIComponent("/my/specialist-continue?hub=lender")}`,
   );
+});
+
+test("sign-in action and callback resume the restart page with hub=lender and auth=complete", async () => {
+  const accountEnv: AccountEnv = {
+    MY_TRUSTHUB_ENABLED: "true",
+    MY_TRUSTHUB_ACCESS_MODE: "public",
+    MY_TRUSTHUB_SIGNUP_ENABLED: "true",
+    MY_TRUSTHUB_AUTH_SECURITY_READY: "true",
+    NEXT_PUBLIC_MY_TRUSTHUB_TURNSTILE_SITE_KEY: "fixture-key-not-a-provider-token",
+    VERCEL_ENV: "production",
+    NEXT_PUBLIC_SITE_URL: PARENT_ORIGIN,
+    NEXT_PUBLIC_MY_TRUSTHUB_SUPABASE_URL: PARENT_BACKEND,
+  };
+  const user = {
+    id: A,
+    email: "person@example.com",
+    email_confirmed_at: "2026-09-19T00:00:00Z",
+    app_metadata: {},
+  };
+  let current: typeof user | null = null;
+  const api = {
+    getUser: async () => ({ data: { user: current }, error: null }),
+    getClaims: async () => ({ data: { claims: { sub: current?.id, amr: [{ method: "otp", timestamp: Math.floor(Date.now() / 1000) }] } }, error: null }),
+    signInWithPassword: async () => {
+      current = user;
+      return { data: { user: current }, error: null };
+    },
+    signOut: async () => {
+      current = null;
+      return { error: null };
+    },
+    exchangeCodeForSession: async () => {
+      current = user;
+      return { data: { redirectType: null }, error: null };
+    },
+  };
+  const next = "/my/specialist-continue?hub=lender";
+  const form = new FormData();
+  form.set("email", user.email);
+  form.set("password", "long fixture password");
+  form.set("captchaToken", "mock-only-token");
+  form.set("next", next);
+  const login = await runAccountOperation("login", form, api as unknown as AuthApi, accountEnv, () => {});
+  assert.equal(login.destination, next);
+  const actionSource = readFileSync(new URL("../../app/my/account-actions.ts", import.meta.url), "utf8");
+  assert.match(actionSource, /withAuthComplete\(result\.destination\)/);
+  assert.equal(actionSource.includes("`${result.destination}?auth=complete`"), false);
+  const actionDestination = withAuthComplete(login.destination ?? "");
+  current = null;
+  const callbackDestination = await exchangeAccountCode(
+    api as unknown as Parameters<typeof exchangeAccountCode>[0],
+    "verified-link-fixture",
+    next,
+    accountEnv,
+  );
+  for (const destination of [actionDestination, callbackDestination]) {
+    assert.equal(destination.includes("?hub=lender?"), false, destination);
+    const parsed = new URL(destination, ASK_PRODUCTION_ORIGIN);
+    assert.equal(parsed.pathname, "/my/specialist-continue");
+    assert.equal(parsed.searchParams.get("hub"), "lender");
+    assert.equal(parsed.searchParams.get("auth"), "complete");
+    const restart = await handleSpecialistContinueGet(
+      new Request(parsed.toString()),
+      env(),
+      async () => parent(),
+    );
+    assert.equal(restart.status, 200);
+    const html = await restart.text();
+    assert.match(html, /<form method="post" action="\/my\/specialist-continue">/);
+    assert.match(html, /name="hub" value="lender"/);
+  }
+  assert.equal(withAuthComplete("/my/saved"), "/my/saved?auth=complete");
 });
 
 test("handoff form pages send Referrer-Policy strict-origin and leave other /my pages on no-referrer", () => {
