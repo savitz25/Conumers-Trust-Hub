@@ -20,6 +20,7 @@ import {
   escapeHtml,
   specialistContinueAssertionField,
   specialistContinueMenuHubs,
+  specialistContinueRestartPage,
   validSpecialistContinueNonce,
   type SpecialistContinueHub,
 } from "./specialist-continue.ts";
@@ -504,17 +505,45 @@ test("handoff form pages send Referrer-Policy strict-origin and leave other /my 
 
 test("restart script and style nonces match the CSP for each hub", async () => {
   for (const { hub, origin, label } of HUBS) {
-    const restart = await handleSpecialistContinueGet(
+    const first = await handleSpecialistContinueGet(
       new Request(`${ASK_PRODUCTION_ORIGIN}/my/specialist-continue?hub=${hub}&auth=complete`),
       hubEnv(hub),
       async () => parent(),
     );
-    assert.equal(restart.status, 200);
-    assert.equal(restart.headers.get("referrer-policy"), "strict-origin");
-    assert.equal(restart.headers.get("cache-control"), "no-store");
-    assert.equal(restart.headers.get("x-content-type-options"), "nosniff");
-    const html = await restart.text();
-    assertRestartDocument(html, restart.headers.get("content-security-policy") ?? "", hub, origin, label);
+    const second = await handleSpecialistContinueGet(
+      new Request(`${ASK_PRODUCTION_ORIGIN}/my/specialist-continue?hub=${hub}&auth=complete`),
+      hubEnv(hub),
+      async () => parent(),
+    );
+    assert.equal(first.status, 200);
+    assert.equal(first.headers.get("referrer-policy"), "strict-origin");
+    assert.equal(first.headers.get("cache-control"), "no-store");
+    assert.equal(first.headers.get("x-content-type-options"), "nosniff");
+    const firstHtml = await first.text();
+    const secondHtml = await second.text();
+    const firstCsp = first.headers.get("content-security-policy") ?? "";
+    const secondCsp = second.headers.get("content-security-policy") ?? "";
+    assertRestartDocument(firstHtml, firstCsp, hub, origin, label);
+    assertRestartDocument(secondHtml, secondCsp, hub, origin, label);
+    const firstNonce = firstCsp.match(/script-src 'nonce-([A-Za-z0-9_-]+)'/)?.[1];
+    const secondNonce = secondCsp.match(/script-src 'nonce-([A-Za-z0-9_-]+)'/)?.[1];
+    assert.ok(firstNonce && secondNonce);
+    assert.notEqual(firstNonce, secondNonce);
+    const escaped = specialistContinueRestartPage({
+      hub: `${hub}"><script>alert(1)</script>`,
+      hubLabel: `${label}<script>alert(1)</script>`,
+      hubOrigin: origin,
+    });
+    assert.equal(escaped.html.includes("<script>alert(1)</script>"), false);
+    assert.equal(escaped.html.includes(`${hub}"><script>`), false);
+    assert.throws(
+      () => specialistContinueRestartPage({
+        hub,
+        hubLabel: label,
+        hubOrigin: `${origin}; script-src *`,
+      }),
+      /INVALID_RESTART/,
+    );
   }
 });
 
