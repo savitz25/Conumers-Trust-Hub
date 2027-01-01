@@ -131,12 +131,38 @@ export function specialistContinueRestartPath(hub: SpecialistContinueHub): strin
   return `/my/specialist-continue?hub=${hub}`;
 }
 
-export function specialistContinueRestartForm(hub: SpecialistContinueHub): {
+const RESTART_STYLE = "body{margin:0;font-family:system-ui,sans-serif;background:#fff;color:#111;line-height:1.5}main{max-width:32rem;margin:3rem auto;padding:0 1.25rem}h1{font-size:1.5rem;font-weight:600;margin:0 0 1rem}button{margin-top:.5rem;padding:.6rem 1rem;font:inherit;cursor:pointer}";
+
+function specialistContinueHttpsOrigin(value: string): boolean {
+  try {
+    const url = new URL(value);
+    return url.protocol === "https:" && url.origin === value;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Static post-sign-in restart page. Shared so later hubs can pass their own
+ * label and origin. The form POSTs same-origin; the continue handler then 303s
+ * to the hub begin URL, so form-action must allow both 'self' and hubOrigin.
+ */
+export function specialistContinueRestartPage(input: {
+  hub: string;
+  hubLabel: string;
+  hubOrigin: string;
+}): {
   html: string;
   headers: Record<string, string>;
 } {
-  const label = SPECIALIST_CONTINUE_HUBS[hub].label;
-  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Continuing to ${escapeHtml(label)}…</title></head><body><main><h1>Continuing to ${escapeHtml(label)}…</h1><form method="post" action="/my/specialist-continue"><input type="hidden" name="hub" value="${escapeHtml(hub)}"><button type="submit">Continuing to ${escapeHtml(label)}…</button></form></main></body></html>`;
+  if (!specialistContinueHttpsOrigin(input.hubOrigin)) {
+    throw new Error("INVALID_RESTART");
+  }
+  const nonceAttr = randomBytes(16).toString("base64url");
+  const hub = escapeHtml(input.hub);
+  const label = escapeHtml(input.hubLabel);
+  const nonce = escapeHtml(nonceAttr);
+  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Continuing to ${label}…</title><style nonce="${nonce}">${RESTART_STYLE}</style></head><body><main><h1>Continuing to ${label}…</h1><form method="post" action="/my/specialist-continue"><input type="hidden" name="hub" value="${hub}"><button type="submit">Continuing to ${label}…</button><noscript><p>Select the button to continue.</p></noscript></form></main><script nonce="${nonce}">document.forms[0].submit()</script></body></html>`;
   return {
     html,
     headers: {
@@ -147,8 +173,20 @@ export function specialistContinueRestartForm(hub: SpecialistContinueHub): {
       "X-Content-Type-Options": "nosniff",
       "Content-Type": "text/html; charset=utf-8",
       // Chrome applies form-action to redirects after a form POST. The continue
-      // handler 303s to Lender begin, so form-action must allow that exact origin.
-      "Content-Security-Policy": `default-src 'none'; form-action 'self' ${LENDER_PRODUCTION_ORIGIN}; frame-ancestors 'none'`,
+      // handler 303s to the hub begin URL, so form-action must allow that origin.
+      "Content-Security-Policy": `default-src 'none'; script-src 'nonce-${nonceAttr}'; style-src 'nonce-${nonceAttr}'; form-action 'self' ${input.hubOrigin}; frame-ancestors 'none'; base-uri 'none'`,
     },
   };
+}
+
+export function specialistContinueRestartForm(hub: SpecialistContinueHub): {
+  html: string;
+  headers: Record<string, string>;
+} {
+  const destination = SPECIALIST_CONTINUE_HUBS[hub];
+  return specialistContinueRestartPage({
+    hub,
+    hubLabel: destination.label,
+    hubOrigin: destination.formActionOrigin,
+  });
 }

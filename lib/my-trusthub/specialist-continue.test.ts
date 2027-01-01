@@ -11,6 +11,7 @@ import {
   askLenderHandoffMenuEnabled,
   escapeHtml,
   specialistContinueAssertionField,
+  specialistContinueRestartPage,
   validSpecialistContinueNonce,
 } from "./specialist-continue.ts";
 import {
@@ -236,13 +237,19 @@ test("signed-out continue and mint resume through a safe sign-in next, and open 
   assert.equal(restart.status, 200);
   assert.equal(restart.headers.get("referrer-policy"), "strict-origin");
   assert.equal(restart.headers.get("cache-control"), "no-store");
+  assert.equal(restart.headers.get("x-content-type-options"), "nosniff");
+  const restartCsp = restart.headers.get("content-security-policy") ?? "";
+  const restartNonce = restartCsp.match(/script-src 'nonce-([A-Za-z0-9_-]+)'/)?.[1];
+  assert.ok(restartNonce);
   assert.equal(
-    restart.headers.get("content-security-policy"),
-    "default-src 'none'; form-action 'self' https://www.lendertrusthub.com; frame-ancestors 'none'",
+    restartCsp,
+    `default-src 'none'; script-src 'nonce-${restartNonce}'; style-src 'nonce-${restartNonce}'; form-action 'self' https://www.lendertrusthub.com; frame-ancestors 'none'; base-uri 'none'`,
   );
   const html = await restart.text();
   assert.match(html, /Continuing to My Lending…/);
   assert.match(html, /<form method="post" action="\/my\/specialist-continue">/);
+  assert.match(html, new RegExp(`<script nonce="${restartNonce}">document\\.forms\\[0\\]\\.submit\\(\\)<\\/script>`));
+  assert.match(html, new RegExp(`<style nonce="${restartNonce}">`));
   const signedOutGet = await handleSpecialistContinueGet(
     new Request(`${ASK_PRODUCTION_ORIGIN}/my/specialist-continue?hub=lender`),
     env(),
@@ -319,13 +326,18 @@ test("sign-in action and callback resume the restart page with hub=lender and au
       async () => parent(),
     );
     assert.equal(restart.status, 200);
+    const restartCsp = restart.headers.get("content-security-policy") ?? "";
+    const restartNonce = restartCsp.match(/script-src 'nonce-([A-Za-z0-9_-]+)'/)?.[1];
+    assert.ok(restartNonce);
     assert.equal(
-      restart.headers.get("content-security-policy"),
-      "default-src 'none'; form-action 'self' https://www.lendertrusthub.com; frame-ancestors 'none'",
+      restartCsp,
+      `default-src 'none'; script-src 'nonce-${restartNonce}'; style-src 'nonce-${restartNonce}'; form-action 'self' https://www.lendertrusthub.com; frame-ancestors 'none'; base-uri 'none'`,
     );
     const html = await restart.text();
     assert.match(html, /<form method="post" action="\/my\/specialist-continue">/);
     assert.match(html, /name="hub" value="lender"/);
+    assert.match(html, new RegExp(`<script nonce="${restartNonce}">document\\.forms\\[0\\]\\.submit\\(\\)<\\/script>`));
+    assert.match(html, new RegExp(`<style nonce="${restartNonce}">`));
   }
   assert.equal(withAuthComplete("/my/saved"), "/my/saved?auth=complete");
 });
@@ -357,6 +369,57 @@ test("handoff form pages send Referrer-Policy strict-origin and leave other /my 
   assert.match(config, /header\.key === 'Referrer-Policy' \? \{ \.\.\.header, value: 'strict-origin' \}/);
   assert.equal(config.includes("form-action"), false);
   assert.equal(config.includes("Content-Security-Policy"), false);
+});
+
+test("restart page auto-continues with matching CSP nonces, escaped values, and a fresh nonce per response", async () => {
+  const first = await handleSpecialistContinueGet(
+    new Request(`${ASK_PRODUCTION_ORIGIN}/my/specialist-continue?hub=lender&auth=complete`),
+    env(),
+    async () => parent(),
+  );
+  const second = await handleSpecialistContinueGet(
+    new Request(`${ASK_PRODUCTION_ORIGIN}/my/specialist-continue?hub=lender&auth=complete`),
+    env(),
+    async () => parent(),
+  );
+  assert.equal(first.status, 200);
+  assert.equal(first.headers.get("referrer-policy"), "strict-origin");
+  assert.equal(first.headers.get("cache-control"), "no-store");
+  assert.equal(first.headers.get("x-content-type-options"), "nosniff");
+  const firstCsp = first.headers.get("content-security-policy") ?? "";
+  const secondCsp = second.headers.get("content-security-policy") ?? "";
+  const firstNonce = firstCsp.match(/script-src 'nonce-([A-Za-z0-9_-]+)'/)?.[1];
+  const secondNonce = secondCsp.match(/script-src 'nonce-([A-Za-z0-9_-]+)'/)?.[1];
+  assert.ok(firstNonce && secondNonce);
+  assert.notEqual(firstNonce, secondNonce);
+  assert.equal(
+    firstCsp,
+    `default-src 'none'; script-src 'nonce-${firstNonce}'; style-src 'nonce-${firstNonce}'; form-action 'self' https://www.lendertrusthub.com; frame-ancestors 'none'; base-uri 'none'`,
+  );
+  const html = await first.text();
+  assert.match(html, new RegExp(`<script nonce="${firstNonce}">document\\.forms\\[0\\]\\.submit\\(\\)<\\/script>`));
+  assert.match(html, new RegExp(`<style nonce="${firstNonce}">`));
+  assert.match(html, /<form method="post" action="\/my\/specialist-continue">/);
+  assert.match(html, /name="hub" value="lender"/);
+  assert.match(html, /<button type="submit">Continuing to My Lending…<\/button>/);
+  assert.match(html, /<noscript><p>Select the button to continue\.<\/p><\/noscript>/);
+  const escaped = specialistContinueRestartPage({
+    hub: `lender"><script>alert(1)</script>`,
+    hubLabel: `My Lending<script>alert(1)</script>`,
+    hubOrigin: "https://www.lendertrusthub.com",
+  });
+  assert.equal(escaped.html.includes("<script>alert(1)</script>"), false);
+  assert.equal(escaped.html.includes(`lender"><script>`), false);
+  assert.match(escaped.html, /name="hub" value="lender&quot;&gt;&lt;script&gt;alert\(1\)&lt;\/script&gt;"/);
+  assert.match(escaped.html, /Continuing to My Lending&lt;script&gt;alert\(1\)&lt;\/script&gt;…/);
+  assert.throws(
+    () => specialistContinueRestartPage({
+      hub: "lender",
+      hubLabel: "My Lending",
+      hubOrigin: "https://www.lendertrusthub.com; script-src *",
+    }),
+    /INVALID_RESTART/,
+  );
 });
 
 test("mint handles an expired parent session", async () => {
