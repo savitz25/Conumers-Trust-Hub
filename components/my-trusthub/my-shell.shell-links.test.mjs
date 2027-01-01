@@ -110,16 +110,18 @@ function renderShell(source, filename, env) {
 }
 
 function mainShellSource() {
+  const fixture = readFileSync(join(dir, 'my-shell.main.fixture.txt'), 'utf8');
   try {
-    return execFileSync('git', ['show', 'origin/main:components/my-trusthub/my-shell.tsx'], {
+    const live = execFileSync('git', ['show', 'origin/main:components/my-trusthub/my-shell.tsx'], {
       cwd: root,
       encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
     });
-  } catch {
-    return execFileSync('git', ['show', '8694a2bf3d2d933b04ec7131bd52cb802235ef78:components/my-trusthub/my-shell.tsx'], {
-      cwd: root,
-      encoding: 'utf8',
-    });
+    assert.equal(live, fixture, 'main shell fixture must match origin/main');
+    return live;
+  } catch (error) {
+    if (error && typeof error === 'object' && 'code' in error && error.code === 'ERR_ASSERTION') throw error;
+    return fixture;
   }
 }
 

@@ -30,11 +30,11 @@ import {
 } from "@/lib/my-trusthub/specialist-portal";
 
 const SPECIALIST_HANDOFF_ERRORS: Record<string, string> = {
-  "specialist-handoff-origin": "My Lending could not start because this request did not come from Ask Trust Hub.",
-  "specialist-handoff-hub": "That specialist workspace is not available from this menu.",
+  "specialist-handoff-origin": "My Lending could not start from this page. Open My Lending from your Ask menu.",
+  "specialist-handoff-hub": "That workspace is not available from this menu.",
   "specialist-handoff-disabled": "My Lending is not available right now.",
   "specialist-handoff-email": "Verify your email before continuing to My Lending.",
-  "specialist-handoff-nonce": "My Lending could not continue because the handoff nonce was missing or invalid.",
+  "specialist-handoff-nonce": "My Lending could not continue. Open My Lending from your Ask menu and try again.",
   "specialist-handoff-expired": "Your sign-in expired. Sign in again, then open My Lending.",
   "specialist-handoff-unavailable": "My Lending could not be opened. Try again from this menu.",
 };

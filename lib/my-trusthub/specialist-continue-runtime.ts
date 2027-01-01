@@ -4,13 +4,18 @@ import {
   type ProductionParent,
   type SpecialistMintClock,
 } from "./specialist-identity-production.ts";
+import { safeReturn } from "./account-policy.ts";
 import {
   isSpecialistContinueHub,
   specialistContinueAssertionField,
   specialistContinueErrorPath,
   specialistContinueFlagsOn,
+  specialistContinueMintPath,
   specialistContinueOriginAllowed,
   specialistContinueRelayForm,
+  specialistContinueRestartForm,
+  specialistContinueRestartPath,
+  specialistContinueSignInPath,
   SPECIALIST_CONTINUE_HUBS,
   validSpecialistContinueNonce,
   type SpecialistContinueHub,
@@ -27,8 +32,8 @@ function redirectSeeOther(request: Request, path: string): Response {
   });
 }
 
-function signedOut(request: Request): Response {
-  return redirectSeeOther(request, "/my/sign-in");
+function signedOut(request: Request, next: string): Response {
+  return redirectSeeOther(request, specialistContinueSignInPath(safeReturn(next)));
 }
 
 function failed(request: Request, reason: string): Response {
@@ -67,12 +72,32 @@ export async function handleSpecialistContinuePost(
     return failed(request, "specialist-handoff-disabled");
   }
   const parent = await authenticate();
-  if (!verifiedParent(parent)) return signedOut(request);
+  if (!verifiedParent(parent)) return signedOut(request, specialistContinueRestartPath(hub));
   if (!parent.emailVerified) return failed(request, "specialist-handoff-email");
   return new Response(null, {
     status: 303,
     headers: { ...NO_STORE, Location: SPECIALIST_CONTINUE_HUBS[hub].beginUrl },
   });
+}
+
+export async function handleSpecialistContinueGet(
+  request: Request,
+  env: Record<string, string | undefined>,
+  authenticate: SpecialistContinueAuthenticate,
+): Promise<Response> {
+  const hubValue = new URL(request.url).searchParams.get("hub") ?? "";
+  if (!isSpecialistContinueHub(hubValue)) {
+    return failed(request, "specialist-handoff-hub");
+  }
+  const hub: SpecialistContinueHub = hubValue;
+  if (!specialistContinueFlagsOn(env, hub)) {
+    return failed(request, "specialist-handoff-disabled");
+  }
+  const parent = await authenticate();
+  if (!verifiedParent(parent)) return signedOut(request, specialistContinueRestartPath(hub));
+  if (!parent.emailVerified) return failed(request, "specialist-handoff-email");
+  const restart = specialistContinueRestartForm(hub);
+  return new Response(restart.html, { status: 200, headers: restart.headers });
 }
 
 export async function handleSpecialistContinueMint(
@@ -95,7 +120,7 @@ export async function handleSpecialistContinueMint(
     return failed(request, "specialist-handoff-nonce");
   }
   const parent = await authenticate();
-  if (!verifiedParent(parent)) return signedOut(request);
+  if (!verifiedParent(parent)) return signedOut(request, specialistContinueMintPath(hub, nonce));
   if (!parent.emailVerified) return failed(request, "specialist-handoff-email");
   const now = clock?.now() ?? Date.now();
   if (!Number.isInteger(parent.sessionExpiresAt) || !(parent.sessionExpiresAt > now)) {

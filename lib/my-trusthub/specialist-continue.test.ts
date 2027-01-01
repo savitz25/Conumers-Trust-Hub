@@ -13,9 +13,11 @@ import {
   validSpecialistContinueNonce,
 } from "./specialist-continue.ts";
 import {
+  handleSpecialistContinueGet,
   handleSpecialistContinueMint,
   handleSpecialistContinuePost,
 } from "./specialist-continue-runtime.ts";
+import { safeReturn } from "./account-policy.ts";
 
 const A = "11111111-1111-4111-8111-111111111111";
 const NOW = 1_700_000_000_000;
@@ -106,7 +108,10 @@ test("POST rejects an unknown hub, flags off, signed out, and unverified email",
   assert.match(masterOff.headers.get("location") ?? "", /error=specialist-handoff-disabled/);
   const signedOut = await handleSpecialistContinuePost(post(origin), env(), async () => null);
   assert.equal(signedOut.status, 303);
-  assert.match(signedOut.headers.get("location") ?? "", /\/my\/sign-in$/);
+  assert.equal(
+    signedOut.headers.get("location"),
+    `${ASK_PRODUCTION_ORIGIN}/my/sign-in?next=${encodeURIComponent("/my/specialist-continue?hub=lender")}`,
+  );
   const unverified = await handleSpecialistContinuePost(post(origin), env(), async () => parent({ emailVerified: false }));
   assert.match(unverified.headers.get("location") ?? "", /error=specialist-handoff-email/);
 });
@@ -141,7 +146,10 @@ test("mint rejects a bad nonce format, flags off, unknown hub, signed out, and u
   );
   assert.match(masterOff.headers.get("location") ?? "", /error=specialist-handoff-disabled/);
   const signedOut = await handleSpecialistContinueMint(new Request(mintUrl()), env(), async () => null, clock);
-  assert.match(signedOut.headers.get("location") ?? "", /\/my\/sign-in$/);
+  assert.equal(
+    signedOut.headers.get("location"),
+    `${ASK_PRODUCTION_ORIGIN}/my/sign-in?next=${encodeURIComponent(`/my/specialist-continue/mint?hub=lender&nonce=${NONCE}`)}`,
+  );
   const unverified = await handleSpecialistContinueMint(new Request(mintUrl()), env(), async () => parent({ emailVerified: false }), clock);
   assert.match(unverified.headers.get("location") ?? "", /error=specialist-handoff-email/);
 });
@@ -165,7 +173,10 @@ test("mint returns escaped relay HTML with fixed action, required headers, and n
   assert.match(csp, /frame-ancestors 'none'/);
   const html = await response.text();
   assert.match(html, new RegExp(`<form method="post" action="${LENDER_ARRIVE_URL}">`));
-  assert.match(html, /<noscript><button type="submit">Continue to My Lending<\/button><\/noscript>/);
+  assert.match(html, /Continuing to My Lending…/);
+  assert.match(html, /<noscript><button type="submit">Continuing to My Lending…<\/button><\/noscript>/);
+  assert.equal(html.includes("nonce was"), false);
+  assert.equal(html.toLowerCase().includes("handoff nonce"), false);
   assert.match(html, /document\.forms\[0\]\.submit\(\)/);
   assert.equal(html.includes("<iframe"), false);
   assert.equal(html.includes("fetch("), false);
@@ -191,6 +202,43 @@ test("mint returns escaped relay HTML with fixed action, required headers, and n
   assert.equal(html.includes(packed.assertion), false);
   assert.equal(specialistContinueAssertionField(packed.assertion, packed.signature).includes('"'), true);
   assert.equal(assertionMatch[1].includes("&quot;"), true);
+});
+
+test("signed-out continue and mint resume through a safe sign-in next, and open redirects are rejected", async () => {
+  assert.equal(safeReturn("/my/specialist-continue?hub=lender"), "/my/specialist-continue?hub=lender");
+  assert.equal(
+    safeReturn(`/my/specialist-continue/mint?hub=lender&nonce=${NONCE}`),
+    `/my/specialist-continue/mint?hub=lender&nonce=${NONCE}`,
+  );
+  for (const next of [
+    "//evil.example",
+    "/\\evil.example",
+    "https://evil.example",
+    "/my/specialist-continue?hub=lender&next=https://evil.example",
+    "/my/specialist-continue/mint?hub=lender&nonce=short",
+    "/my/specialist-continue?hub=https://evil.example",
+    "/my/specialist-continue/mint?hub=lender&nonce=abc&next=//evil.example",
+  ]) {
+    assert.equal(safeReturn(next), "/my", next);
+  }
+  const restart = await handleSpecialistContinueGet(
+    new Request(`${ASK_PRODUCTION_ORIGIN}/my/specialist-continue?hub=lender`),
+    env(),
+    async () => parent(),
+  );
+  assert.equal(restart.status, 200);
+  const html = await restart.text();
+  assert.match(html, /Continuing to My Lending…/);
+  assert.match(html, /<form method="post" action="\/my\/specialist-continue">/);
+  const signedOutGet = await handleSpecialistContinueGet(
+    new Request(`${ASK_PRODUCTION_ORIGIN}/my/specialist-continue?hub=lender`),
+    env(),
+    async () => null,
+  );
+  assert.equal(
+    signedOutGet.headers.get("location"),
+    `${ASK_PRODUCTION_ORIGIN}/my/sign-in?next=${encodeURIComponent("/my/specialist-continue?hub=lender")}`,
+  );
 });
 
 test("mint handles an expired parent session", async () => {

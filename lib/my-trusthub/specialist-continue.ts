@@ -103,7 +103,7 @@ export function specialistContinueRelayForm(hub: SpecialistContinueHub, assertio
     throw new Error("INVALID_RELAY");
   }
   const nonceAttr = randomBytes(16).toString("base64url");
-  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Continue to My Lending</title></head><body><main><h1>Continue to My Lending</h1><form method="post" action="${escapeHtml(destination)}"><input type="hidden" name="assertion" value="${escapeHtml(assertionField)}"><input type="hidden" name="nonce" value="${escapeHtml(nonce)}"><noscript><button type="submit">Continue to My Lending</button></noscript></form></main><script nonce="${nonceAttr}">document.forms[0].submit()</script></body></html>`;
+  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Continuing to My Lending…</title></head><body><main><h1>Continuing to My Lending…</h1><form method="post" action="${escapeHtml(destination)}"><input type="hidden" name="assertion" value="${escapeHtml(assertionField)}"><input type="hidden" name="nonce" value="${escapeHtml(nonce)}"><noscript><button type="submit">Continuing to My Lending…</button></noscript></form></main><script nonce="${nonceAttr}">document.forms[0].submit()</script></body></html>`;
   return {
     html,
     headers: {
@@ -118,4 +118,34 @@ export function specialistContinueRelayForm(hub: SpecialistContinueHub, assertio
 
 export function specialistContinueErrorPath(reason: string): string {
   return `/my?error=${encodeURIComponent(reason)}`;
+}
+
+export function specialistContinueSignInPath(next: string): string {
+  return `/my/sign-in?next=${encodeURIComponent(next)}`;
+}
+
+export function specialistContinueRestartPath(hub: SpecialistContinueHub): string {
+  return `/my/specialist-continue?hub=${hub}`;
+}
+
+export function specialistContinueMintPath(hub: SpecialistContinueHub, nonce: string): string {
+  return `/my/specialist-continue/mint?hub=${hub}&nonce=${nonce}`;
+}
+
+export function specialistContinueRestartForm(hub: SpecialistContinueHub): {
+  html: string;
+  headers: Record<string, string>;
+} {
+  const label = SPECIALIST_CONTINUE_HUBS[hub].label;
+  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Continuing to ${escapeHtml(label)}…</title></head><body><main><h1>Continuing to ${escapeHtml(label)}…</h1><form method="post" action="/my/specialist-continue"><input type="hidden" name="hub" value="${escapeHtml(hub)}"><button type="submit">Continuing to ${escapeHtml(label)}…</button></form></main></body></html>`;
+  return {
+    html,
+    headers: {
+      "Cache-Control": "no-store",
+      "Referrer-Policy": "no-referrer",
+      "X-Content-Type-Options": "nosniff",
+      "Content-Type": "text/html; charset=utf-8",
+      "Content-Security-Policy": "default-src 'none'; form-action 'self'; frame-ancestors 'none'",
+    },
+  };
 }
