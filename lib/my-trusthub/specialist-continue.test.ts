@@ -65,6 +65,11 @@ test("the continue allowlist is Lender only and Senior or Investor stay absent",
   assert.equal(askLenderHandoffMenuEnabled({
     MY_TRUSTHUB_SPECIALIST_HANDOFF_ENABLED: "true",
     ASK_LENDER_HANDOFF_ENABLED: "true",
+  }), false);
+  assert.equal(askLenderHandoffMenuEnabled({
+    MY_TRUSTHUB_ENABLED: "true",
+    MY_TRUSTHUB_SPECIALIST_HANDOFF_ENABLED: "true",
+    ASK_LENDER_HANDOFF_ENABLED: "true",
   }), true);
 });
 
@@ -97,6 +102,8 @@ test("POST rejects an unknown hub, flags off, signed out, and unverified email",
   assert.match(unknown.headers.get("location") ?? "", /error=specialist-handoff-hub/);
   const flagsOff = await handleSpecialistContinuePost(post(origin), env({ ASK_LENDER_HANDOFF_ENABLED: "false" }), async () => parent());
   assert.match(flagsOff.headers.get("location") ?? "", /error=specialist-handoff-disabled/);
+  const masterOff = await handleSpecialistContinuePost(post(origin), env({ MY_TRUSTHUB_ENABLED: "false" }), async () => parent());
+  assert.match(masterOff.headers.get("location") ?? "", /error=specialist-handoff-disabled/);
   const signedOut = await handleSpecialistContinuePost(post(origin), env(), async () => null);
   assert.equal(signedOut.status, 303);
   assert.match(signedOut.headers.get("location") ?? "", /\/my\/sign-in$/);
@@ -126,6 +133,13 @@ test("mint rejects a bad nonce format, flags off, unknown hub, signed out, and u
     clock,
   );
   assert.match(flagsOff.headers.get("location") ?? "", /error=specialist-handoff-disabled/);
+  const masterOff = await handleSpecialistContinueMint(
+    new Request(mintUrl()),
+    env({ MY_TRUSTHUB_ENABLED: undefined }),
+    async () => parent(),
+    clock,
+  );
+  assert.match(masterOff.headers.get("location") ?? "", /error=specialist-handoff-disabled/);
   const signedOut = await handleSpecialistContinueMint(new Request(mintUrl()), env(), async () => null, clock);
   assert.match(signedOut.headers.get("location") ?? "", /\/my\/sign-in$/);
   const unverified = await handleSpecialistContinueMint(new Request(mintUrl()), env(), async () => parent({ emailVerified: false }), clock);
@@ -152,6 +166,10 @@ test("mint returns escaped relay HTML with fixed action, required headers, and n
   const html = await response.text();
   assert.match(html, new RegExp(`<form method="post" action="${LENDER_ARRIVE_URL}">`));
   assert.match(html, /<noscript><button type="submit">Continue to My Lending<\/button><\/noscript>/);
+  assert.match(html, /document\.forms\[0\]\.submit\(\)/);
+  assert.equal(html.includes("<iframe"), false);
+  assert.equal(html.includes("fetch("), false);
+  assert.equal(html.includes("target="), false);
   assert.equal(html.includes(LENDER_ARRIVE_URL + "?"), false);
   const assertionMatch = html.match(/name="assertion" value="([^"]*)"/);
   const nonceMatch = html.match(/name="nonce" value="([^"]*)"/);

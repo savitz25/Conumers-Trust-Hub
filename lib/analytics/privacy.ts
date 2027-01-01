@@ -25,6 +25,7 @@ export const SENSITIVE_QUERY_KEYS = [
   'error_description',
   'error_uri',
   'handoff',
+  'nonce',
 ] as const;
 
 /** Substring match on the parameter NAME, so variants (authError, x_error_msg, id_token, signup_code) are covered too. */

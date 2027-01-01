@@ -2,7 +2,8 @@
  * Ask UI allowlist for signed-in specialist continuation.
  * Only Lender is wired. Senior and Investor stay one-line additions here.
  *
- * Menu flags are exact "true":
+ * Menu and route flags are exact "true":
+ * MY_TRUSTHUB_ENABLED
  * MY_TRUSTHUB_SPECIALIST_HANDOFF_ENABLED
  * ASK_LENDER_HANDOFF_ENABLED
  */
@@ -34,7 +35,9 @@ export function isSpecialistContinueHub(value: unknown): value is SpecialistCont
 export function askLenderHandoffMenuEnabled(
   env: Record<string, string | undefined> = process.env,
 ): boolean {
-  return env.MY_TRUSTHUB_SPECIALIST_HANDOFF_ENABLED === "true" && env.ASK_LENDER_HANDOFF_ENABLED === "true";
+  return env.MY_TRUSTHUB_ENABLED === "true"
+    && env.MY_TRUSTHUB_SPECIALIST_HANDOFF_ENABLED === "true"
+    && env.ASK_LENDER_HANDOFF_ENABLED === "true";
 }
 
 export function specialistContinueFlagsOn(

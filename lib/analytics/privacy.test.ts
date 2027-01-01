@@ -20,6 +20,27 @@ test('sanitizeAnalyticsUrl strips Ask search and auth query keys', () => {
   assert.doesNotMatch(auth, /code=/);
 });
 
+test('sanitizeAnalyticsUrl strips specialist-continue mint nonce from captured URLs', () => {
+  const nonce = 'abcdefghijklmnopqrstuvwxyz0123456789ABCDE';
+  const url = sanitizeAnalyticsUrl(
+    `https://www.asktrusthub.com/my/specialist-continue/mint?hub=lender&nonce=${nonce}`,
+  );
+  assert.equal(url, 'https://www.asktrusthub.com/my/specialist-continue/mint?hub=lender');
+  assert.doesNotMatch(url ?? '', /nonce=/);
+  assert.doesNotMatch(url ?? '', new RegExp(nonce));
+  const pageview = sanitizeCaptureResult({
+    event: '$pageview',
+    properties: {
+      token: 'phc_test_token',
+      distinct_id: 'anon-1',
+      $current_url: `https://www.asktrusthub.com/my/specialist-continue/mint?hub=lender&nonce=${nonce}`,
+      $pathname: '/my/specialist-continue/mint',
+    },
+  });
+  assert.equal(pageview?.properties?.$current_url, 'https://www.asktrusthub.com/my/specialist-continue/mint?hub=lender');
+  assert.equal(pageview?.properties?.token, 'phc_test_token');
+});
+
 test('stripForbiddenProperties drops raw search and identity fields', () => {
   const cleaned = stripForbiddenProperties({
     hub: 'ask',
