@@ -10,6 +10,10 @@
  * ASK_INVESTOR_HANDOFF_ENABLED
  */
 import { randomBytes } from "node:crypto";
+import {
+  escapeSpecialistContinueHtml,
+  specialistContinueRestartDocument,
+} from "./specialist-continue-static-html.ts";
 
 export const ASK_PRODUCTION_ORIGIN = "https://www.asktrusthub.com";
 export const LENDER_PRODUCTION_ORIGIN = "https://www.lendertrusthub.com";
@@ -113,12 +117,7 @@ export function validSpecialistContinueNonce(value: unknown): value is string {
 }
 
 export function escapeHtml(value: string): string {
-  return value
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#39;");
+  return escapeSpecialistContinueHtml(value);
 }
 
 /**
@@ -175,21 +174,6 @@ export function specialistContinueRestartForm(hub: SpecialistContinueHub): {
   headers: Record<string, string>;
 } {
   const config = SPECIALIST_CONTINUE_HUBS[hub];
-  const label = config.label;
-  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Continuing to ${escapeHtml(label)}…</title></head><body><main><h1>Continuing to ${escapeHtml(label)}…</h1><form method="post" action="/my/specialist-continue"><input type="hidden" name="hub" value="${escapeHtml(hub)}"><button type="submit">Continuing to ${escapeHtml(label)}…</button></form></main></body></html>`;
-  return {
-    html,
-    headers: {
-      "Cache-Control": "no-store",
-      // strict-origin sends only scheme+host, never path or query. The restart
-      // form POST needs a real Origin; no-referrer would send Origin:null.
-      "Referrer-Policy": "strict-origin",
-      "X-Content-Type-Options": "nosniff",
-      "Content-Type": "text/html; charset=utf-8",
-      // Chrome applies form-action to redirects after a form POST. The continue
-      // handler 303s to that hub's begin URL, so form-action must allow the
-      // exact origin this restart page will redirect to.
-      "Content-Security-Policy": `default-src 'none'; form-action 'self' ${config.origin}; frame-ancestors 'none'`,
-    },
-  };
+  const restart = specialistContinueRestartDocument(hub, config.label, config.origin);
+  return { html: restart.html, headers: restart.headers };
 }

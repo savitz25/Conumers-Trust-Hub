@@ -119,6 +119,25 @@ function mintUrl(nonce = NONCE, hub = "lender") {
   return `${ASK_PRODUCTION_ORIGIN}/my/specialist-continue/mint?hub=${encodeURIComponent(hub)}&nonce=${encodeURIComponent(nonce)}`;
 }
 
+function assertRestartDocument(html: string, csp: string, hub: string, origin: string, label: string) {
+  const scriptNonce = csp.match(/script-src 'nonce-([A-Za-z0-9_-]+)'/)?.[1];
+  const styleNonce = csp.match(/style-src 'nonce-([A-Za-z0-9_-]+)'/)?.[1];
+  assert.ok(scriptNonce);
+  assert.equal(styleNonce, scriptNonce);
+  assert.equal(
+    csp,
+    `default-src 'none'; script-src 'nonce-${scriptNonce}'; style-src 'nonce-${scriptNonce}'; form-action 'self' ${origin}; frame-ancestors 'none'; base-uri 'none'`,
+  );
+  assert.match(html, new RegExp(`<style nonce="${scriptNonce}">`));
+  assert.match(html, new RegExp(`<script nonce="${scriptNonce}">document\\.forms\\[0\\]\\.submit\\(\\)<\\/script>`));
+  assert.match(html, new RegExp(`Continuing to ${label}…`));
+  assert.match(html, /<form method="post" action="\/my\/specialist-continue">/);
+  assert.match(html, new RegExp(`name="hub" value="${hub}"`));
+  assert.match(html, new RegExp(`<button type="submit">Continuing to ${label}…<\\/button>`));
+  assert.match(html, /<noscript>/);
+  assert.equal(html.includes("/_next/"), false);
+}
+
 test("the continue allowlist is Lender, Senior, and Investor, and each menu flag is independent", () => {
   assert.deepEqual(SPECIALIST_CONTINUE_HUB_ALLOWLIST, ["lender", "senior", "investor"]);
   assert.equal(CANONICAL_ORIGINS.senior, SENIOR_PRODUCTION_ORIGIN);
@@ -351,21 +370,16 @@ test("signed-out continue and mint resume through a safe sign-in next, and open 
       assert.equal(safeReturn(next), "/my", next);
     }
     const restart = await handleSpecialistContinueGet(
-      new Request(`${ASK_PRODUCTION_ORIGIN}/my/specialist-continue?hub=${hub}`),
+      new Request(`${ASK_PRODUCTION_ORIGIN}/my/specialist-continue?hub=${hub}&auth=complete`),
       hubEnv(hub),
       async () => parent(),
     );
     assert.equal(restart.status, 200);
     assert.equal(restart.headers.get("referrer-policy"), "strict-origin");
     assert.equal(restart.headers.get("cache-control"), "no-store");
-    assert.equal(
-      restart.headers.get("content-security-policy"),
-      `default-src 'none'; form-action 'self' ${origin}; frame-ancestors 'none'`,
-    );
+    assert.equal(restart.headers.get("x-content-type-options"), "nosniff");
     const html = await restart.text();
-    assert.match(html, new RegExp(`Continuing to ${label}…`));
-    assert.match(html, /<form method="post" action="\/my\/specialist-continue">/);
-    assert.match(html, new RegExp(`name="hub" value="${hub}"`));
+    assertRestartDocument(html, restart.headers.get("content-security-policy") ?? "", hub, origin, label);
     const signedOutGet = await handleSpecialistContinueGet(
       new Request(`${ASK_PRODUCTION_ORIGIN}/my/specialist-continue?hub=${hub}`),
       hubEnv(hub),
@@ -446,13 +460,14 @@ test("sign-in action and callback resume the restart page with hub and auth=comp
         async () => parent(),
       );
       assert.equal(restart.status, 200);
-      assert.equal(
-        restart.headers.get("content-security-policy"),
-        `default-src 'none'; form-action 'self' ${origin}; frame-ancestors 'none'`,
-      );
       const html = await restart.text();
-      assert.match(html, /<form method="post" action="\/my\/specialist-continue">/);
-      assert.match(html, new RegExp(`name="hub" value="${hub}"`));
+      assertRestartDocument(
+        html,
+        restart.headers.get("content-security-policy") ?? "",
+        hub,
+        origin,
+        SPECIALIST_CONTINUE_HUBS[hub].label,
+      );
     }
   }
   assert.equal(withAuthComplete("/my/saved"), "/my/saved?auth=complete");
@@ -485,6 +500,22 @@ test("handoff form pages send Referrer-Policy strict-origin and leave other /my 
   assert.match(config, /header\.key === 'Referrer-Policy' \? \{ \.\.\.header, value: 'strict-origin' \}/);
   assert.equal(config.includes("form-action"), false);
   assert.equal(config.includes("Content-Security-Policy"), false);
+});
+
+test("restart script and style nonces match the CSP for each hub", async () => {
+  for (const { hub, origin, label } of HUBS) {
+    const restart = await handleSpecialistContinueGet(
+      new Request(`${ASK_PRODUCTION_ORIGIN}/my/specialist-continue?hub=${hub}&auth=complete`),
+      hubEnv(hub),
+      async () => parent(),
+    );
+    assert.equal(restart.status, 200);
+    assert.equal(restart.headers.get("referrer-policy"), "strict-origin");
+    assert.equal(restart.headers.get("cache-control"), "no-store");
+    assert.equal(restart.headers.get("x-content-type-options"), "nosniff");
+    const html = await restart.text();
+    assertRestartDocument(html, restart.headers.get("content-security-policy") ?? "", hub, origin, label);
+  }
 });
 
 test("mint handles an expired parent session", async () => {

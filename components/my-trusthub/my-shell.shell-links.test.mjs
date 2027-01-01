@@ -72,10 +72,18 @@ function featureFlags(env) {
 }
 
 function loadShell(source, filename, env) {
+  const staticHtml = compileTsx(
+    readFileSync(join(root, 'lib/my-trusthub/specialist-continue-static-html.ts'), 'utf8'),
+    'lib/my-trusthub/specialist-continue-static-html.ts',
+    { 'node:crypto': nodeRequire('node:crypto') },
+  );
   const continueModule = compileTsx(
     readFileSync(join(root, 'lib/my-trusthub/specialist-continue.ts'), 'utf8'),
     'lib/my-trusthub/specialist-continue.ts',
-    { 'node:crypto': nodeRequire('node:crypto') },
+    {
+      'node:crypto': nodeRequire('node:crypto'),
+      './specialist-continue-static-html.ts': staticHtml,
+    },
   );
   return compileTsx(source, filename, {
     'next/link': {
