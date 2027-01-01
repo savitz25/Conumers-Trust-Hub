@@ -18,10 +18,10 @@ const nextConfig: NextConfig = {
       { key: 'Permissions-Policy', value: 'camera=(), microphone=(), geolocation=()' },
     ];
     // Chrome sends Origin:null on form POSTs from no-referrer documents, which
-    // Ask /my/specialist-continue and Lender /arrive reject. strict-origin sends
+    // Ask /my/specialist-continue and hub /arrive reject. strict-origin sends
     // only scheme+host, never the path or query, so a mint nonce cannot leak
-    // through Referer. Apply it only on pages that host the My Lending form,
-    // the post-sign-in restart page, and the mint relay.
+    // through Referer. Apply it only on pages that host the specialist handoff
+    // forms, the post-sign-in restart page, and the mint relay.
     const handoffHeaders = privateHeaders.map((header) =>
       header.key === 'Referrer-Policy' ? { ...header, value: 'strict-origin' } : header,
     );

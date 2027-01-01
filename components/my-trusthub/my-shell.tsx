@@ -3,7 +3,9 @@ import type { ReactNode } from "react";
 import {
   Bookmark,
   Bell,
+  Briefcase,
   FolderKanban,
+  HeartPulse,
   Home,
   Radar,
   Landmark,
@@ -14,7 +16,11 @@ import {
 } from "lucide-react";
 import { signOutAction } from "@/app/my/actions";
 import { isMyTrustHubFeatureEnabled } from "@/lib/my-trusthub/feature-flags";
-import { askLenderHandoffMenuEnabled } from "@/lib/my-trusthub/specialist-continue";
+import {
+  SPECIALIST_CONTINUE_HUBS,
+  specialistContinueMenuHubs,
+  type SpecialistContinueHub,
+} from "@/lib/my-trusthub/specialist-continue";
 
 const nav = [
   ["Home", "/my", Home],
@@ -24,6 +30,12 @@ const nav = [
   ["Alerts", "/my/alerts", Bell],
   ["You", "/my/you", UserRound],
 ] as const;
+
+const SPECIALIST_CONTINUE_ICONS = {
+  lender: Landmark,
+  senior: HeartPulse,
+  investor: Briefcase,
+} as const satisfies Record<SpecialistContinueHub, typeof Landmark>;
 
 export function MyTrustHubShell({
   children,
@@ -38,7 +50,7 @@ export function MyTrustHubShell({
     (label !== "Watches" || isMyTrustHubFeatureEnabled("MY_TRUSTHUB_WATCH_ENABLED")) &&
     (label !== "Alerts" || isMyTrustHubFeatureEnabled("MY_TRUSTHUB_ALERTS_ENABLED")),
   );
-  const lenderHandoff = askLenderHandoffMenuEnabled();
+  const handoffHubs = specialistContinueMenuHubs();
   return (
     <div className="myth-app">
       <a className="myth-skip" href="#myth-content">Skip to content</a>
@@ -60,12 +72,12 @@ export function MyTrustHubShell({
             ))}
             <a href="https://www.movetrusthub.com/my-move">My Move</a>
             <a href="https://www.insurancetrusthub.com/my-insurance">My Insurance</a>
-            {lenderHandoff ? (
-              <form method="post" action="/my/specialist-continue">
-                <input type="hidden" name="hub" value="lender" />
-                <button type="submit">My Lending</button>
+            {handoffHubs.map((hub) => (
+              <form key={hub} method="post" action="/my/specialist-continue">
+                <input type="hidden" name="hub" value={hub} />
+                <button type="submit">{SPECIALIST_CONTINUE_HUBS[hub].label}</button>
               </form>
-            ) : null}
+            ))}
           </nav>
           <form action={signOutAction} className="myth-account">
             <span title={email}>{email}</span>
@@ -93,15 +105,18 @@ export function MyTrustHubShell({
           <Shield aria-hidden="true" size={19} />
           My Insurance
         </a>
-        {lenderHandoff ? (
-          <form method="post" action="/my/specialist-continue">
-            <input type="hidden" name="hub" value="lender" />
-            <button type="submit">
-              <Landmark aria-hidden="true" size={19} />
-              My Lending
-            </button>
-          </form>
-        ) : null}
+        {handoffHubs.map((hub) => {
+          const Icon = SPECIALIST_CONTINUE_ICONS[hub];
+          return (
+            <form key={hub} method="post" action="/my/specialist-continue">
+              <input type="hidden" name="hub" value={hub} />
+              <button type="submit">
+                <Icon aria-hidden="true" size={19} />
+                {SPECIALIST_CONTINUE_HUBS[hub].label}
+              </button>
+            </form>
+          );
+        })}
       </nav>
     </div>
   );

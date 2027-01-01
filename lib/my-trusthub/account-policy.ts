@@ -127,8 +127,9 @@ function safeSpecialistContinueReturn(decoded: string): string | null {
   const u = new URL(decoded, PARENT_ORIGIN);
   if (u.origin !== PARENT_ORIGIN || u.hash || u.username || u.password) return null;
   if (u.pathname === '/my/specialist-continue') {
-    if ([...u.searchParams.keys()].join(',') !== 'hub' || u.searchParams.get('hub') !== 'lender') return null;
-    return '/my/specialist-continue?hub=lender';
+    const hub = u.searchParams.get('hub');
+    if ([...u.searchParams.keys()].join(',') !== 'hub' || (hub !== 'lender' && hub !== 'senior' && hub !== 'investor')) return null;
+    return `/my/specialist-continue?hub=${hub}`;
   }
   return null;
 }
