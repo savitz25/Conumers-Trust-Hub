@@ -111,12 +111,36 @@ export function admittedWorkspaceRedirect(
   if (!admitted(user, env)) return null;
   return next;
 }
+/** Append auth=complete without turning an existing query into a second `?`. */
+export function withAuthComplete(destination: string): string {
+  try {
+    const url = new URL(destination, PARENT_ORIGIN);
+    if (url.origin !== PARENT_ORIGIN || !url.pathname.startsWith('/')) return '/my?auth=complete';
+    url.searchParams.set('auth', 'complete');
+    return `${url.pathname}${url.search}`;
+  } catch {
+    return '/my?auth=complete';
+  }
+}
+function safeSpecialistContinueReturn(decoded: string): string | null {
+  if (/[\\\s#%\u0000-\u001f]/.test(decoded) || decoded.startsWith('//') || decoded.includes('://')) return null;
+  const u = new URL(decoded, PARENT_ORIGIN);
+  if (u.origin !== PARENT_ORIGIN || u.hash || u.username || u.password) return null;
+  if (u.pathname === '/my/specialist-continue') {
+    if ([...u.searchParams.keys()].join(',') !== 'hub' || u.searchParams.get('hub') !== 'lender') return null;
+    return '/my/specialist-continue?hub=lender';
+  }
+  return null;
+}
 /** Paths only: no research, opaque handoff tokens or arbitrary query payloads. */
 export function safeReturn(value: unknown): string {
   if (typeof value !== 'string' || value.length > 300 || !value.startsWith('/') || value.startsWith('//')) return '/my';
   try {
     const decoded = decodeURIComponent(value);
-    if (/[\\\s?#%\u0000-\u001f]/.test(decoded) || decoded.startsWith('//')) return '/my';
+    if (/[\\\s#%\u0000-\u001f]/.test(decoded) || decoded.startsWith('//')) return '/my';
+    const specialist = safeSpecialistContinueReturn(decoded);
+    if (specialist) return specialist;
+    if (decoded.includes('?')) return '/my';
     const u = new URL(decoded, PARENT_ORIGIN);
     if (u.origin !== PARENT_ORIGIN) return '/my';
     const path = u.pathname;

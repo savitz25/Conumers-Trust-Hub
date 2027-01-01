@@ -20,6 +20,65 @@ test('sanitizeAnalyticsUrl strips Ask search and auth query keys', () => {
   assert.doesNotMatch(auth, /code=/);
 });
 
+test('sanitizeAnalyticsUrl strips specialist-continue mint nonce from captured URLs', () => {
+  const nonce = 'abcdefghijklmnopqrstuvwxyz0123456789ABCDE';
+  const url = sanitizeAnalyticsUrl(
+    `https://www.asktrusthub.com/my/specialist-continue/mint?hub=lender&nonce=${nonce}`,
+  );
+  assert.equal(url, 'https://www.asktrusthub.com/my/specialist-continue/mint?hub=lender');
+  assert.doesNotMatch(url ?? '', /nonce=/);
+  assert.doesNotMatch(url ?? '', new RegExp(nonce));
+  const pageview = sanitizeCaptureResult({
+    event: '$pageview',
+    properties: {
+      token: 'phc_test_token',
+      distinct_id: 'anon-1',
+      $current_url: `https://www.asktrusthub.com/my/specialist-continue/mint?hub=lender&nonce=${nonce}`,
+      $pathname: '/my/specialist-continue/mint',
+    },
+  });
+  assert.equal(pageview?.properties?.$current_url, 'https://www.asktrusthub.com/my/specialist-continue/mint?hub=lender');
+  assert.equal(pageview?.properties?.token, 'phc_test_token');
+});
+
+test('sanitizeAnalyticsUrl strips nonce nested inside an encoded sign-in next value', () => {
+  const nonce = 'abcdefghijklmnopqrstuvwxyz0123456789ABCDE';
+  const nested = `/my/specialist-continue/mint?hub=lender&nonce=${nonce}`;
+  const url = sanitizeAnalyticsUrl(
+    `https://www.asktrusthub.com/my/sign-in?next=${encodeURIComponent(nested)}`,
+  );
+  assert.ok(url);
+  assert.doesNotMatch(url, /nonce=/);
+  assert.doesNotMatch(url, new RegExp(nonce));
+  assert.match(url, /next=/);
+  const decodedNext = decodeURIComponent(new URL(url).searchParams.get('next') ?? '');
+  assert.equal(decodedNext, '/my/specialist-continue/mint?hub=lender');
+  const pageview = sanitizeCaptureResult({
+    event: '$pageview',
+    properties: {
+      token: 'phc_test_token',
+      distinct_id: 'anon-1',
+      $current_url: `https://www.asktrusthub.com/my/sign-in?next=${encodeURIComponent(nested)}`,
+      $pathname: '/my/sign-in',
+    },
+  });
+  assert.doesNotMatch(String(pageview?.properties?.$current_url ?? ''), /nonce=/);
+  assert.doesNotMatch(String(pageview?.properties?.$current_url ?? ''), new RegExp(nonce));
+});
+
+test('sanitizeAnalyticsUrl fails closed on deeply nested next values without throwing', () => {
+  const nonce = 'abcdefghijklmnopqrstuvwxyz0123456789ABCDE';
+  let nested = `/my/specialist-continue/mint?hub=lender&nonce=${nonce}`;
+  for (let i = 0; i < 12; i += 1) nested = `/my/sign-in?next=${encodeURIComponent(nested)}`;
+  let url: string | undefined;
+  assert.doesNotThrow(() => {
+    url = sanitizeAnalyticsUrl(`https://www.asktrusthub.com${nested}`);
+  });
+  assert.ok(url);
+  assert.doesNotMatch(url ?? '', /nonce=/);
+  assert.doesNotMatch(url ?? '', new RegExp(nonce));
+});
+
 test('stripForbiddenProperties drops raw search and identity fields', () => {
   const cleaned = stripForbiddenProperties({
     hub: 'ask',

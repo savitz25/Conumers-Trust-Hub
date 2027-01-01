@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
-import { accessMode, accountFormAvailable, accountRuntime, admitted, admittedWorkspaceRedirect, captchaState, emailRequestAllowed, PARENT_BACKEND, PARENT_ORIGIN, previewAccountAccess, recentVerifiedAuthentication, registrationAllowed, registrationInvitationAvailable, safeReturn, type AccountEnv } from './account-policy.ts';
+import { accessMode, accountFormAvailable, accountRuntime, admitted, admittedWorkspaceRedirect, captchaState, emailRequestAllowed, PARENT_BACKEND, PARENT_ORIGIN, previewAccountAccess, recentVerifiedAuthentication, registrationAllowed, registrationInvitationAvailable, safeReturn, withAuthComplete, type AccountEnv } from './account-policy.ts';
 import { EMAIL_MESSAGE, RECOVERY_MESSAGE, runAccountOperation, type AuthApi, type Diagnostic, type AccountResult } from './account-service.ts';
 import { exchangeAccountCode } from './account-callback.ts';
 import { importRequestKey, retireAcknowledged } from './guest-retirement.ts';
@@ -126,7 +126,8 @@ test('preview requires an explicit isolated pair and cannot use production Auth/
   assert.equal(accountRuntime({ ...local, NEXT_PUBLIC_MY_TRUSTHUB_SUPABASE_URL: PARENT_BACKEND, MY_TRUSTHUB_TEST_SUPABASE_URL: PARENT_BACKEND }), null);
 });
 test('normalized return allowlist preserves supported task and rejects malicious/recursive destinations', () => {
-  for (const path of ['/my/saved', '/my/projects', `/my/projects/${user.id}`, `/my/sessions/${user.id}`, '/my/you', '/my/hubs/move']) assert.equal(safeReturn(path), path);
+  for (const path of ['/my/saved', '/my/projects', `/my/projects/${user.id}`, `/my/sessions/${user.id}`, '/my/you', '/my/hubs/move', '/my/specialist-continue?hub=lender']) assert.equal(safeReturn(path), path);
+  assert.equal(safeReturn('/my/specialist-continue/mint?hub=lender&nonce=abcdefghijklmnopqrstuvwxyz0123456789ABCDE'), '/my');
   assert.equal(safeReturn('/my/projects/../saved'), '/my/saved');
   for (const path of ['/my/../../ask', '/my/%2e%2e/ask', '/my/..%5c..%5cevil', '//evil.example', '/\\evil.example', 'https://evil.example', '/my/sign-in', '/my/recover', '/my/handoff/finish', '/auth/callback', '/my/saved?notes=private', '/my/saved#secret', '/my/%252e%252e/ask', '/my/%', '/my/%00saved', '', null]) assert.equal(safeReturn(path), '/my', String(path));
 });
@@ -157,6 +158,12 @@ test('optional magic link never creates a user with signup on or off', async () 
     assert.equal(await exchangeAccountCode(sdk.api, 'verified-link-fixture', '/my/saved', env), '/my/saved?auth=complete');
     assert.equal(sdk.current()?.id, user.id);
   }
+});
+test('sign-in callback appends auth=complete without breaking an existing next query', async () => {
+  const sdk = fixture();
+  assert.equal(withAuthComplete('/my/saved'), '/my/saved?auth=complete');
+  assert.equal(withAuthComplete('/my/specialist-continue?hub=lender'), '/my/specialist-continue?hub=lender&auth=complete');
+  assert.equal(await exchangeAccountCode(sdk.api, 'verified-link-fixture', '/my/specialist-continue?hub=lender', env), '/my/specialist-continue?hub=lender&auth=complete');
 });
 test('password login rejects unconfirmed/ineligible users and clears their session', async () => {
   for (const config of [{ denied: true }, {}]) {

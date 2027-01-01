@@ -1,5 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { admitted, safeReturn, type AccountEnv } from './account-policy.ts';
+import { admitted, safeReturn, withAuthComplete, type AccountEnv } from './account-policy.ts';
 
 export async function exchangeAccountCode(auth: Pick<SupabaseClient['auth'], 'exchangeCodeForSession' | 'getUser' | 'signOut'>, code: string | null, next: unknown, env: AccountEnv, passwordDestination = false): Promise<string> {
   const returnTo = safeReturn(next);
@@ -18,6 +18,6 @@ export async function exchangeAccountCode(auth: Pick<SupabaseClient['auth'], 'ex
     // Destination is only a routing hint AFTER a verified PKCE exchange. It grants
     // no password authority; mutation independently checks fresh signed AMR + user.
     if (passwordDestination) return `/my/reset-password?next=${encodeURIComponent(returnTo)}`;
-    return `${returnTo}?auth=complete`;
+    return withAuthComplete(returnTo);
   } catch { return failed; }
 }

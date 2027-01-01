@@ -29,7 +29,23 @@ import {
   SESSIONS_DISABLED_REASON,
 } from "@/lib/my-trusthub/specialist-portal";
 
-export default async function MyTrustHubHome() {
+const SPECIALIST_HANDOFF_ERRORS: Record<string, string> = {
+  "specialist-handoff-origin": "My Lending could not start from this page. Open My Lending from your Ask menu.",
+  "specialist-handoff-hub": "That workspace is not available from this menu.",
+  "specialist-handoff-disabled": "My Lending is not available right now.",
+  "specialist-handoff-email": "Verify your email before continuing to My Lending.",
+  "specialist-handoff-nonce": "My Lending could not continue. Open My Lending from your Ask menu and try again.",
+  "specialist-handoff-expired": "Your sign-in expired. Sign in again, then open My Lending.",
+  "specialist-handoff-unavailable": "My Lending could not be opened. Try again from this menu.",
+};
+
+export default async function MyTrustHubHome({
+  searchParams,
+}: {
+  searchParams: Promise<{ error?: string }>;
+}) {
+  const query = await searchParams;
+  const specialistHandoffError = typeof query.error === "string" ? SPECIALIST_HANDOFF_ERRORS[query.error] : undefined;
   const featureEnabled = isMyTrustHubFeatureEnabled("MY_TRUSTHUB_ENABLED");
   const adapter = await getEnabledAdapter();
   const user = adapter ? await adapter.getUser() : null;
@@ -120,6 +136,7 @@ export default async function MyTrustHubHome() {
       <PageHeading eyebrow="MY TRUSTHUB" title="Your research workspace">
         Your Saved Research and Projects—kept together privately.
       </PageHeading>
+      {specialistHandoffError ? <p className="myth-warning" role="alert">{specialistHandoffError}</p> : null}
       <section className="myth-grid">
         <MoveSpecialistPortal portal={movePortal} />
         <article className="myth-panel myth-span-three">

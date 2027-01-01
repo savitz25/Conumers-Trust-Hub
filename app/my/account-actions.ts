@@ -3,7 +3,7 @@
 import { headers } from 'next/headers';
 import { redirect } from 'next/navigation';
 import { createMyTrustHubSupabaseClient } from '@/lib/supabase/server';
-import { accountRuntime, safeReturn } from '@/lib/my-trusthub/account-policy';
+import { accountRuntime, safeReturn, withAuthComplete } from '@/lib/my-trusthub/account-policy';
 import { runAccountOperation, type AccountOperation, type AccountResult } from '@/lib/my-trusthub/account-service';
 
 export async function accountAction(operation: AccountOperation, _previous: AccountResult, form: FormData): Promise<AccountResult> {
@@ -18,7 +18,7 @@ export async function accountAction(operation: AccountOperation, _previous: Acco
   });
   if (result.destination) {
     if (result.completion === 'login') console.info(JSON.stringify({ event: 'auth_continuation_completed', method: 'password', outcome: 'authenticated' }));
-    redirect(result.completion === 'login' ? `${result.destination}?auth=complete` : result.destination);
+    redirect(result.completion === 'login' ? withAuthComplete(result.destination) : result.destination);
   }
   return result;
 }

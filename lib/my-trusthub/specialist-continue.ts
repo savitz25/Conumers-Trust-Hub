@@ -1,0 +1,154 @@
+/**
+ * Ask UI allowlist for signed-in specialist continuation.
+ * Only Lender is wired. Senior and Investor stay one-line additions here.
+ *
+ * Menu and route flags are exact "true":
+ * MY_TRUSTHUB_ENABLED
+ * MY_TRUSTHUB_SPECIALIST_HANDOFF_ENABLED
+ * ASK_LENDER_HANDOFF_ENABLED
+ */
+import { randomBytes } from "node:crypto";
+
+export const ASK_PRODUCTION_ORIGIN = "https://www.asktrusthub.com";
+export const LENDER_PRODUCTION_ORIGIN = "https://www.lendertrusthub.com";
+export const LENDER_BEGIN_URL = "https://www.lendertrusthub.com/api/specialist-identity/begin?return=ask";
+export const LENDER_ARRIVE_URL = "https://www.lendertrusthub.com/api/specialist-identity/arrive";
+
+export const SPECIALIST_CONTINUE_HUBS = {
+  lender: {
+    flag: "ASK_LENDER_HANDOFF_ENABLED",
+    label: "My Lending",
+    beginUrl: LENDER_BEGIN_URL,
+    arriveUrl: LENDER_ARRIVE_URL,
+    formActionOrigin: LENDER_PRODUCTION_ORIGIN,
+  },
+} as const;
+
+export type SpecialistContinueHub = keyof typeof SPECIALIST_CONTINUE_HUBS;
+
+export const SPECIALIST_CONTINUE_HUB_ALLOWLIST = Object.keys(SPECIALIST_CONTINUE_HUBS) as SpecialistContinueHub[];
+
+export function isSpecialistContinueHub(value: unknown): value is SpecialistContinueHub {
+  return typeof value === "string" && Object.prototype.hasOwnProperty.call(SPECIALIST_CONTINUE_HUBS, value);
+}
+
+export function askLenderHandoffMenuEnabled(
+  env: Record<string, string | undefined> = process.env,
+): boolean {
+  return env.MY_TRUSTHUB_ENABLED === "true"
+    && env.MY_TRUSTHUB_SPECIALIST_HANDOFF_ENABLED === "true"
+    && env.ASK_LENDER_HANDOFF_ENABLED === "true";
+}
+
+export function specialistContinueFlagsOn(
+  env: Record<string, string | undefined>,
+  hub: SpecialistContinueHub,
+): boolean {
+  return env.MY_TRUSTHUB_ENABLED === "true"
+    && env.MY_TRUSTHUB_SPECIALIST_HANDOFF_ENABLED === "true"
+    && env[SPECIALIST_CONTINUE_HUBS[hub].flag] === "true";
+}
+
+export function specialistContinueOriginAllowed(
+  request: Request,
+  env: Record<string, string | undefined>,
+): boolean {
+  const origin = request.headers.get("origin");
+  if (!origin) return false;
+  if (origin === ASK_PRODUCTION_ORIGIN) return true;
+  if (env.VERCEL_ENV === "production") return false;
+  try {
+    return origin === new URL(request.url).origin;
+  } catch {
+    return false;
+  }
+}
+
+/** Query nonce: base64url of at least 32 bytes, no padding. */
+export function validSpecialistContinueNonce(value: unknown): value is string {
+  if (typeof value !== "string" || !/^[A-Za-z0-9_-]+$/.test(value)) return false;
+  try {
+    const decoded = Buffer.from(value, "base64url");
+    return decoded.length >= 32 && decoded.toString("base64url") === value;
+  } catch {
+    return false;
+  }
+}
+
+export function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+/**
+ * Signed mint material for the arrive form. Continuation returns assertion and
+ * signature separately; Lender consume needs both, so the assertion field
+ * carries that pair as JSON.
+ */
+export function specialistContinueAssertionField(assertion: string, signature: string): string {
+  return JSON.stringify({ assertion, signature });
+}
+
+export function specialistContinueRelayForm(hub: SpecialistContinueHub, assertionField: string, nonce: string): {
+  html: string;
+  headers: Record<string, string>;
+} {
+  const destination = SPECIALIST_CONTINUE_HUBS[hub].arriveUrl;
+  const formAction = SPECIALIST_CONTINUE_HUBS[hub].formActionOrigin;
+  if (destination !== LENDER_ARRIVE_URL || formAction !== LENDER_PRODUCTION_ORIGIN) {
+    throw new Error("INVALID_RELAY");
+  }
+  const nonceAttr = randomBytes(16).toString("base64url");
+  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Continuing to My Lending…</title></head><body><main><h1>Continuing to My Lending…</h1><form method="post" action="${escapeHtml(destination)}"><input type="hidden" name="assertion" value="${escapeHtml(assertionField)}"><input type="hidden" name="nonce" value="${escapeHtml(nonce)}"><noscript><button type="submit">Continuing to My Lending…</button></noscript></form></main><script nonce="${nonceAttr}">history.replaceState(null,"","/my/specialist-continue/mint?hub=${hub}");document.forms[0].submit()</script></body></html>`;
+  return {
+    html,
+    headers: {
+      "Cache-Control": "no-store",
+      // strict-origin sends only scheme+host, never path or query, so the mint
+      // nonce cannot leak through Referer. no-referrer would make Chrome POST
+      // with Origin:null, which Lender arrive rejects.
+      "Referrer-Policy": "strict-origin",
+      "X-Content-Type-Options": "nosniff",
+      "Content-Type": "text/html; charset=utf-8",
+      "Content-Security-Policy": `default-src 'none'; form-action ${formAction}; script-src 'nonce-${nonceAttr}'; frame-ancestors 'none'`,
+    },
+  };
+}
+
+export function specialistContinueErrorPath(reason: string): string {
+  return `/my?error=${encodeURIComponent(reason)}`;
+}
+
+export function specialistContinueSignInPath(next: string): string {
+  return `/my/sign-in?next=${encodeURIComponent(next)}`;
+}
+
+export function specialistContinueRestartPath(hub: SpecialistContinueHub): string {
+  return `/my/specialist-continue?hub=${hub}`;
+}
+
+export function specialistContinueRestartForm(hub: SpecialistContinueHub): {
+  html: string;
+  headers: Record<string, string>;
+} {
+  const label = SPECIALIST_CONTINUE_HUBS[hub].label;
+  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Continuing to ${escapeHtml(label)}…</title></head><body><main><h1>Continuing to ${escapeHtml(label)}…</h1><form method="post" action="/my/specialist-continue"><input type="hidden" name="hub" value="${escapeHtml(hub)}"><button type="submit">Continuing to ${escapeHtml(label)}…</button></form></main></body></html>`;
+  return {
+    html,
+    headers: {
+      "Cache-Control": "no-store",
+      // strict-origin sends only scheme+host, never path or query. The restart
+      // form POST needs a real Origin; no-referrer would send Origin:null.
+      "Referrer-Policy": "strict-origin",
+      "X-Content-Type-Options": "nosniff",
+      "Content-Type": "text/html; charset=utf-8",
+      // Chrome applies form-action to redirects after a form POST. The continue
+      // handler 303s to Lender begin, so form-action must allow that exact origin.
+      "Content-Security-Policy": `default-src 'none'; form-action 'self' ${LENDER_PRODUCTION_ORIGIN}; frame-ancestors 'none'`,
+    },
+  };
+}
