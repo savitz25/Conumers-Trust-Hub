@@ -175,17 +175,18 @@ test("mint returns escaped relay HTML with fixed action, required headers, and n
   assert.equal(response.headers.get("referrer-policy"), "strict-origin");
   assert.equal(response.headers.get("x-content-type-options"), "nosniff");
   const csp = response.headers.get("content-security-policy") ?? "";
-  assert.match(csp, /default-src 'none'/);
-  assert.match(csp, /form-action https:\/\/www\.lendertrusthub\.com/);
-  assert.match(csp, /script-src 'nonce-[A-Za-z0-9_-]+'/);
-  assert.match(csp, /frame-ancestors 'none'/);
+  assert.match(csp, /^default-src 'none'; form-action https:\/\/www\.lendertrusthub\.com; script-src 'nonce-[A-Za-z0-9_-]+'; frame-ancestors 'none'$/);
+  assert.equal(csp.includes("*"), false);
+  assert.equal(csp.includes("'self'"), false);
   const html = await response.text();
   assert.match(html, new RegExp(`<form method="post" action="${LENDER_ARRIVE_URL}">`));
   assert.match(html, /Continuing to My Lending…/);
   assert.match(html, /<noscript><button type="submit">Continuing to My Lending…<\/button><\/noscript>/);
   assert.equal(html.includes("nonce was"), false);
   assert.equal(html.toLowerCase().includes("handoff nonce"), false);
+  assert.match(html, /history\.replaceState\(null,"","\/my\/specialist-continue\/mint\?hub=lender"\)/);
   assert.match(html, /document\.forms\[0\]\.submit\(\)/);
+  assert.equal(html.includes(`nonce=${NONCE}`), false);
   assert.equal(html.includes("<iframe"), false);
   assert.equal(html.includes("fetch("), false);
   assert.equal(html.includes("target="), false);
@@ -235,6 +236,10 @@ test("signed-out continue and mint resume through a safe sign-in next, and open 
   assert.equal(restart.status, 200);
   assert.equal(restart.headers.get("referrer-policy"), "strict-origin");
   assert.equal(restart.headers.get("cache-control"), "no-store");
+  assert.equal(
+    restart.headers.get("content-security-policy"),
+    "default-src 'none'; form-action 'self' https://www.lendertrusthub.com; frame-ancestors 'none'",
+  );
   const html = await restart.text();
   assert.match(html, /Continuing to My Lending…/);
   assert.match(html, /<form method="post" action="\/my\/specialist-continue">/);
@@ -314,6 +319,10 @@ test("sign-in action and callback resume the restart page with hub=lender and au
       async () => parent(),
     );
     assert.equal(restart.status, 200);
+    assert.equal(
+      restart.headers.get("content-security-policy"),
+      "default-src 'none'; form-action 'self' https://www.lendertrusthub.com; frame-ancestors 'none'",
+    );
     const html = await restart.text();
     assert.match(html, /<form method="post" action="\/my\/specialist-continue">/);
     assert.match(html, /name="hub" value="lender"/);
@@ -346,6 +355,8 @@ test("handoff form pages send Referrer-Policy strict-origin and leave other /my 
   }
   assert.match(config, /\{ source: '\/my\/:path\*', headers: privateHeaders \}/);
   assert.match(config, /header\.key === 'Referrer-Policy' \? \{ \.\.\.header, value: 'strict-origin' \}/);
+  assert.equal(config.includes("form-action"), false);
+  assert.equal(config.includes("Content-Security-Policy"), false);
 });
 
 test("mint handles an expired parent session", async () => {

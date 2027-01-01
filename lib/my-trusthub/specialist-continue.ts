@@ -103,7 +103,7 @@ export function specialistContinueRelayForm(hub: SpecialistContinueHub, assertio
     throw new Error("INVALID_RELAY");
   }
   const nonceAttr = randomBytes(16).toString("base64url");
-  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Continuing to My Lending…</title></head><body><main><h1>Continuing to My Lending…</h1><form method="post" action="${escapeHtml(destination)}"><input type="hidden" name="assertion" value="${escapeHtml(assertionField)}"><input type="hidden" name="nonce" value="${escapeHtml(nonce)}"><noscript><button type="submit">Continuing to My Lending…</button></noscript></form></main><script nonce="${nonceAttr}">document.forms[0].submit()</script></body></html>`;
+  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Continuing to My Lending…</title></head><body><main><h1>Continuing to My Lending…</h1><form method="post" action="${escapeHtml(destination)}"><input type="hidden" name="assertion" value="${escapeHtml(assertionField)}"><input type="hidden" name="nonce" value="${escapeHtml(nonce)}"><noscript><button type="submit">Continuing to My Lending…</button></noscript></form></main><script nonce="${nonceAttr}">history.replaceState(null,"","/my/specialist-continue/mint?hub=${hub}");document.forms[0].submit()</script></body></html>`;
   return {
     html,
     headers: {
@@ -146,7 +146,9 @@ export function specialistContinueRestartForm(hub: SpecialistContinueHub): {
       "Referrer-Policy": "strict-origin",
       "X-Content-Type-Options": "nosniff",
       "Content-Type": "text/html; charset=utf-8",
-      "Content-Security-Policy": "default-src 'none'; form-action 'self'; frame-ancestors 'none'",
+      // Chrome applies form-action to redirects after a form POST. The continue
+      // handler 303s to Lender begin, so form-action must allow that exact origin.
+      "Content-Security-Policy": `default-src 'none'; form-action 'self' ${LENDER_PRODUCTION_ORIGIN}; frame-ancestors 'none'`,
     },
   };
 }
