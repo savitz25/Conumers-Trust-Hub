@@ -30,13 +30,13 @@ import {
 } from "@/lib/my-trusthub/specialist-portal";
 
 const SPECIALIST_HANDOFF_ERRORS: Record<string, string> = {
-  "specialist-handoff-origin": "My Lending could not start from this page. Open My Lending from your Ask menu.",
+  "specialist-handoff-origin": "That workspace could not start from this page. Open it from your Ask menu.",
   "specialist-handoff-hub": "That workspace is not available from this menu.",
-  "specialist-handoff-disabled": "My Lending is not available right now.",
-  "specialist-handoff-email": "Verify your email before continuing to My Lending.",
-  "specialist-handoff-nonce": "My Lending could not continue. Open My Lending from your Ask menu and try again.",
-  "specialist-handoff-expired": "Your sign-in expired. Sign in again, then open My Lending.",
-  "specialist-handoff-unavailable": "My Lending could not be opened. Try again from this menu.",
+  "specialist-handoff-disabled": "That workspace is not available right now.",
+  "specialist-handoff-email": "Verify your email before continuing to that workspace.",
+  "specialist-handoff-nonce": "That workspace could not continue. Open it from your Ask menu and try again.",
+  "specialist-handoff-expired": "Your sign-in expired. Sign in again, then open that workspace.",
+  "specialist-handoff-unavailable": "That workspace could not be opened. Try again from this menu.",
 };
 
 export default async function MyTrustHubHome({

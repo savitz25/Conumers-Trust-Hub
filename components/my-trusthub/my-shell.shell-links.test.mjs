@@ -156,6 +156,16 @@ test('flags off render desktop and mobile menu HTML byte-identical to current ma
     { MY_TRUSTHUB_ENABLED: 'true', ASK_LENDER_HANDOFF_ENABLED: 'true' },
     { MY_TRUSTHUB_ENABLED: 'false', MY_TRUSTHUB_SPECIALIST_HANDOFF_ENABLED: 'true', ASK_LENDER_HANDOFF_ENABLED: 'true' },
     { MY_TRUSTHUB_ENABLED: 'TRUE', MY_TRUSTHUB_SPECIALIST_HANDOFF_ENABLED: 'TRUE', ASK_LENDER_HANDOFF_ENABLED: 'TRUE' },
+    { MY_TRUSTHUB_SPECIALIST_HANDOFF_ENABLED: 'true', ASK_SENIOR_HANDOFF_ENABLED: 'true' },
+    { MY_TRUSTHUB_ENABLED: 'true', ASK_SENIOR_HANDOFF_ENABLED: 'true' },
+    { MY_TRUSTHUB_ENABLED: 'false', MY_TRUSTHUB_SPECIALIST_HANDOFF_ENABLED: 'true', ASK_SENIOR_HANDOFF_ENABLED: 'true' },
+    { MY_TRUSTHUB_ENABLED: 'TRUE', MY_TRUSTHUB_SPECIALIST_HANDOFF_ENABLED: 'TRUE', ASK_SENIOR_HANDOFF_ENABLED: 'TRUE' },
+    { MY_TRUSTHUB_SPECIALIST_HANDOFF_ENABLED: 'true', ASK_INVESTOR_HANDOFF_ENABLED: 'true' },
+    { MY_TRUSTHUB_ENABLED: 'true', ASK_INVESTOR_HANDOFF_ENABLED: 'true' },
+    { MY_TRUSTHUB_ENABLED: 'false', MY_TRUSTHUB_SPECIALIST_HANDOFF_ENABLED: 'true', ASK_INVESTOR_HANDOFF_ENABLED: 'true' },
+    { MY_TRUSTHUB_ENABLED: 'TRUE', MY_TRUSTHUB_SPECIALIST_HANDOFF_ENABLED: 'TRUE', ASK_INVESTOR_HANDOFF_ENABLED: 'TRUE' },
+    { MY_TRUSTHUB_ENABLED: 'true', MY_TRUSTHUB_SPECIALIST_HANDOFF_ENABLED: 'true', ASK_SENIOR_HANDOFF_ENABLED: 'TRUE' },
+    { MY_TRUSTHUB_ENABLED: 'true', MY_TRUSTHUB_SPECIALIST_HANDOFF_ENABLED: 'true', ASK_INVESTOR_HANDOFF_ENABLED: 'TRUE' },
   ];
   for (const env of flagSets) {
     const current = renderShell(shell, 'components/my-trusthub/my-shell.tsx', env);
@@ -163,8 +173,22 @@ test('flags off render desktop and mobile menu HTML byte-identical to current ma
     assert.equal(navHtml(current, 'myth-desktop-nav'), navHtml(main, 'myth-desktop-nav'));
     assert.equal(navHtml(current, 'myth-mobile-nav'), navHtml(main, 'myth-mobile-nav'));
     assert.equal(current.includes('My Lending'), false);
+    assert.equal(current.includes('My Senior'), false);
+    assert.equal(current.includes('My Investor'), false);
     assert.equal(current.includes('/my/specialist-continue'), false);
   }
+});
+
+test('lender flags on keep desktop and mobile menu HTML byte-identical to current main', () => {
+  const env = {
+    MY_TRUSTHUB_ENABLED: 'true',
+    MY_TRUSTHUB_SPECIALIST_HANDOFF_ENABLED: 'true',
+    ASK_LENDER_HANDOFF_ENABLED: 'true',
+  };
+  const current = renderShell(shell, 'components/my-trusthub/my-shell.tsx', env);
+  const main = renderShell(mainShellSource(), 'origin-main-my-shell.tsx', env);
+  assert.equal(navHtml(current, 'myth-desktop-nav'), navHtml(main, 'myth-desktop-nav'));
+  assert.equal(navHtml(current, 'myth-mobile-nav'), navHtml(main, 'myth-mobile-nav'));
 });
 
 test('all three flags on show My Lending as a POST form on desktop and mobile', () => {
@@ -183,4 +207,45 @@ test('all three flags on show My Lending as a POST form on desktop and mobile', 
   assert.match(mobile, /My Lending/);
   assert.equal(markup.includes('My Senior'), false);
   assert.equal(markup.includes('My Investor'), false);
+});
+
+test('Senior and Investor flags independently show their POST forms on desktop and mobile', () => {
+  const cases = [
+    { flag: 'ASK_SENIOR_HANDOFF_ENABLED', hub: 'senior', label: 'My Senior', hidden: ['My Lending', 'My Investor'] },
+    { flag: 'ASK_INVESTOR_HANDOFF_ENABLED', hub: 'investor', label: 'My Investor', hidden: ['My Lending', 'My Senior'] },
+  ];
+  for (const item of cases) {
+    const env = {
+      MY_TRUSTHUB_ENABLED: 'true',
+      MY_TRUSTHUB_SPECIALIST_HANDOFF_ENABLED: 'true',
+      [item.flag]: 'true',
+    };
+    const markup = renderShell(shell, 'components/my-trusthub/my-shell.tsx', env);
+    const desktop = navHtml(markup, 'myth-desktop-nav');
+    const mobile = navHtml(markup, 'myth-mobile-nav');
+    assert.match(desktop, /<form action="\/my\/specialist-continue" method="post">/);
+    assert.match(desktop, new RegExp(`<input type="hidden" name="hub" value="${item.hub}"\\/>`));
+    assert.match(desktop, new RegExp(item.label));
+    assert.match(mobile, /<form action="\/my\/specialist-continue" method="post">/);
+    assert.match(mobile, new RegExp(item.label));
+    for (const hidden of item.hidden) assert.equal(markup.includes(hidden), false, hidden);
+  }
+});
+
+test('each hub flag on together shows My Lending, My Senior, and My Investor', () => {
+  const env = {
+    MY_TRUSTHUB_ENABLED: 'true',
+    MY_TRUSTHUB_SPECIALIST_HANDOFF_ENABLED: 'true',
+    ASK_LENDER_HANDOFF_ENABLED: 'true',
+    ASK_SENIOR_HANDOFF_ENABLED: 'true',
+    ASK_INVESTOR_HANDOFF_ENABLED: 'true',
+  };
+  const markup = renderShell(shell, 'components/my-trusthub/my-shell.tsx', env);
+  const desktop = navHtml(markup, 'myth-desktop-nav');
+  const mobile = navHtml(markup, 'myth-mobile-nav');
+  for (const [hub, label] of [['lender', 'My Lending'], ['senior', 'My Senior'], ['investor', 'My Investor']]) {
+    assert.match(desktop, new RegExp(`<input type="hidden" name="hub" value="${hub}"\\/>`));
+    assert.match(desktop, new RegExp(label));
+    assert.match(mobile, new RegExp(label));
+  }
 });

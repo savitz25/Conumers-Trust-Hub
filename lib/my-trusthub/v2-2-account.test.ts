@@ -126,8 +126,11 @@ test('preview requires an explicit isolated pair and cannot use production Auth/
   assert.equal(accountRuntime({ ...local, NEXT_PUBLIC_MY_TRUSTHUB_SUPABASE_URL: PARENT_BACKEND, MY_TRUSTHUB_TEST_SUPABASE_URL: PARENT_BACKEND }), null);
 });
 test('normalized return allowlist preserves supported task and rejects malicious/recursive destinations', () => {
-  for (const path of ['/my/saved', '/my/projects', `/my/projects/${user.id}`, `/my/sessions/${user.id}`, '/my/you', '/my/hubs/move', '/my/specialist-continue?hub=lender']) assert.equal(safeReturn(path), path);
+  for (const path of ['/my/saved', '/my/projects', `/my/projects/${user.id}`, `/my/sessions/${user.id}`, '/my/you', '/my/hubs/move', '/my/specialist-continue?hub=lender', '/my/specialist-continue?hub=senior', '/my/specialist-continue?hub=investor']) assert.equal(safeReturn(path), path);
   assert.equal(safeReturn('/my/specialist-continue/mint?hub=lender&nonce=abcdefghijklmnopqrstuvwxyz0123456789ABCDE'), '/my');
+  assert.equal(safeReturn('/my/specialist-continue/mint?hub=senior&nonce=abcdefghijklmnopqrstuvwxyz0123456789ABCDE'), '/my');
+  assert.equal(safeReturn('/my/specialist-continue/mint?hub=investor&nonce=abcdefghijklmnopqrstuvwxyz0123456789ABCDE'), '/my');
+  assert.equal(safeReturn('/my/specialist-continue?hub=contractor'), '/my');
   assert.equal(safeReturn('/my/projects/../saved'), '/my/saved');
   for (const path of ['/my/../../ask', '/my/%2e%2e/ask', '/my/..%5c..%5cevil', '//evil.example', '/\\evil.example', 'https://evil.example', '/my/sign-in', '/my/recover', '/my/handoff/finish', '/auth/callback', '/my/saved?notes=private', '/my/saved#secret', '/my/%252e%252e/ask', '/my/%', '/my/%00saved', '', null]) assert.equal(safeReturn(path), '/my', String(path));
 });
@@ -160,10 +163,13 @@ test('optional magic link never creates a user with signup on or off', async () 
   }
 });
 test('sign-in callback appends auth=complete without breaking an existing next query', async () => {
-  const sdk = fixture();
   assert.equal(withAuthComplete('/my/saved'), '/my/saved?auth=complete');
-  assert.equal(withAuthComplete('/my/specialist-continue?hub=lender'), '/my/specialist-continue?hub=lender&auth=complete');
-  assert.equal(await exchangeAccountCode(sdk.api, 'verified-link-fixture', '/my/specialist-continue?hub=lender', env), '/my/specialist-continue?hub=lender&auth=complete');
+  for (const hub of ['lender', 'senior', 'investor'] as const) {
+    const sdk = fixture();
+    const next = `/my/specialist-continue?hub=${hub}`;
+    assert.equal(withAuthComplete(next), `${next}&auth=complete`);
+    assert.equal(await exchangeAccountCode(sdk.api, 'verified-link-fixture', next, env), `${next}&auth=complete`);
+  }
 });
 test('password login rejects unconfirmed/ineligible users and clears their session', async () => {
   for (const config of [{ denied: true }, {}]) {
